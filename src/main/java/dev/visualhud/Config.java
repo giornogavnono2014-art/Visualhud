@@ -15,7 +15,6 @@ import java.nio.file.StandardCopyOption;
 
 /**
  * Central configuration for SHPAKVISUAL.
- * Keeps the existing Visual HUD settings compatible.
  */
 public final class Config {
     private static final Gson GSON =
@@ -40,6 +39,7 @@ public final class Config {
     public boolean healthShowNumber = true;
     public boolean healthSmooth = true;
     public boolean healthAbsorption = true;
+
     public float healthScale = 1.0f;
     public int healthOffsetY = 18;
     public int healthColor = 0xFF3B4A;
@@ -50,11 +50,14 @@ public final class Config {
     public int hitboxMode = 0;
     public boolean hitboxFill = true;
     public boolean hitboxHitFlash = true;
+
     public float hitboxAlpha = 0.9f;
     public float hitboxFillAlpha = 0.12f;
     public float hitboxExpand = 0f;
+
     public int hitboxFlashMs = 400;
     public float hitboxRange = 24f;
+
     public int hitboxColor = 0x00E5FF;
     public int hitboxHitColor = 0xFF1744;
 
@@ -62,9 +65,11 @@ public final class Config {
     public boolean espEnabled = true;
     public int espStyle = 2;
     public boolean espRainbow = false;
+
     public float espAlpha = 0.95f;
     public float espSpeed = 1.0f;
     public float espSize = 1.0f;
+
     public int espColor = 0xB388FF;
 
     // Inventory HUD
@@ -73,13 +78,31 @@ public final class Config {
     public boolean invCounts = true;
     public boolean invSlotBg = true;
     public boolean invArmor = true;
+
     public float invScale = 1.0f;
     public float invBgAlpha = 0.65f;
+
     public int invMargin = 6;
+
+    // Target HUD
+    public boolean targetHudEnabled = true;
+    public boolean targetHudShowName = true;
+    public boolean targetHudShowHealth = true;
+    public boolean targetHudShowDistance = true;
+    public boolean targetHudShowHead = true;
+    public boolean targetHudSmooth = true;
+
+    public float targetHudScale = 1.0f;
+    public int targetHudOffsetX = 0;
+    public int targetHudOffsetY = 30;
+
+    public float targetHudAlpha = 0.8f;
+    public int targetHudBackground = 0x101018;
 
     private Config() {
     }
 
+    // Load configuration
     public static synchronized void load() {
         Config loaded = new Config();
 
@@ -102,6 +125,7 @@ public final class Config {
         save();
     }
 
+    // Save configuration
     public static synchronized void save() {
         Config config = I;
 
@@ -155,14 +179,19 @@ public final class Config {
         }
     }
 
+    // Reset configuration
     public static synchronized void reset() {
         I = new Config();
         I.sanitize();
         save();
     }
 
-    private static float cl(float value, float min, float max,
-                            float fallback) {
+    private static float cl(
+            float value,
+            float min,
+            float max,
+            float fallback
+    ) {
         if (!Float.isFinite(value)) {
             return fallback;
         }
@@ -174,11 +203,12 @@ public final class Config {
         return Math.max(min, Math.min(max, value));
     }
 
+    // Validate configuration values
     private void sanitize() {
         // General
         targetRange = cl(targetRange, 4f, 48f, 12f);
 
-        // Health
+        // Health HUD
         healthScale = cl(healthScale, 0.5f, 2.5f, 1f);
         healthOffsetY = cli(healthOffsetY, -40, 120);
 
@@ -196,10 +226,16 @@ public final class Config {
         espSpeed = cl(espSpeed, 0.1f, 5f, 1f);
         espSize = cl(espSize, 0.5f, 2f, 1f);
 
-        // Inventory
+        // Inventory HUD
         invAnchor = cli(invAnchor, 0, 3);
         invScale = cl(invScale, 0.4f, 3f, 1f);
         invBgAlpha = cl(invBgAlpha, 0f, 1f, 0.65f);
         invMargin = cli(invMargin, 0, 200);
+
+        // Target HUD
+        targetHudScale = cl(targetHudScale, 0.5f, 2.5f, 1f);
+        targetHudOffsetX = cli(targetHudOffsetX, -1000, 1000);
+        targetHudOffsetY = cli(targetHudOffsetY, -1000, 1000);
+        targetHudAlpha = cl(targetHudAlpha, 0f, 1f, 0.8f);
     }
 }
