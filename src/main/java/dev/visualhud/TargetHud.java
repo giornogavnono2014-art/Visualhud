@@ -3,42 +3,118 @@ package dev.visualhud;
 
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.MathHelper;
 
 public final class TargetHud {
-    private TargetHud() {}
+
+    private static float animatedHealth = 0f;
+    private static float animatedAlpha = 0f;
+    private static LivingEntity previousTarget;
+
+    private static final int BASE_WIDTH = 174;
+    private static final int BASE_HEIGHT = 58;
+
+    private TargetHud() {
+    }
 
     public static void render(DrawContext ctx, MinecraftClient mc) {
         Config c = Config.I;
         LivingEntity target = TargetTracker.hudTarget;
 
-        if (!c.targetHudEnabled || target == null || mc.player == null) {
-            return;
+        boolean enabled = c.targetHudEnabled
+                && target != null
+                && mc.player != null
+                && mc.world != null;
+
+        long now = System.nanoTime();
+
+        float delta = 0.05f;
+        if (enabled) {
+            if (target != previousTarget) {
+                previousTarget = target;
+                animatedHealth = Math.max(0f, target.getHealth());
+            }
+
+            float health = MathHelper.clamp(
+                    target.getHealth(),
+                    0f,
+                    Math.max(1f, target.getMaxHealth())
+            );
+
+            if (c.targetHudSmooth) {
+                animatedHealth += (health - animatedHealth)
+                        * (1f - (float) Math.exp(-12f * delta));
+            } else {
+                animatedHealth = health;
+            }
+
+            animatedAlpha = Math.min(1f, animatedAlpha + 0.12f);
+        } else {
+            animatedAlpha = Math.max(0f, animatedAlpha - 0.12f);
+
+            if (animatedAlpha <= 0f) {
+                previousTarget = null;
+                animatedHealth = 0f;
+                return;
+            }
+
+            if (previousTarget == null) {
+                return;
+            }
         }
 
-        int width = mc.getWindow().getScaledWidth();
-        int height = mc.getWindow().getScaledHeight();
-
         float scale = c.targetHudScale;
-        int panelWidth = Math.round(150 * scale);
-        int panelHeight = Math.round(48 * scale);
+
+        if (!Float.isFinite(scale)) {
+            scale = 1f;
+        }
+
+        scale = MathHelper.clamp(scale, 0.5f, 2.5f);
+
+        int width = ctx.getScaledWindowWidth();
+        int height = ctx.getScaledWindowHeight();
+
+        int panelWidth = Math.round(BASE_WIDTH * scale);
+        int panelHeight = Math.round(BASE_HEIGHT * scale);
 
         int x = width / 2 - panelWidth / 2 + c.targetHudOffsetX;
         int y = height / 2 + c.targetHudOffsetY;
 
-        float health = Math.max(0, target.getHealth());
-        float maxHealth = Math.max(1, target.getMaxHealth());
-        float progress = MathHelper.clamp(health / maxHealth, 0, 1);
+        x = MathHelper.clamp(x, 0, Math.max(0, width - panelWidth));
+        y = MathHelper.clamp(y, 0, Math.max(0, height - panelHeight));
 
-        int background = Draw.argb(
-                c.targetHudBackground,
-                c.targetHudAlpha
+        LivingEntity displayTarget = enabled ? target : previousTarget;
+
+        if (displayTarget == null) {
+            return;
+        }
+
+        float health = Math.max(0f, displayTarget.getHealth());
+        float maxHealth = Math.max(1f, displayTarget.getMaxHealth());
+
+        float progress = MathHelper.clamp(
+                animatedHealth / maxHealth,
+                0f,
+                1f
         );
 
-        int accent = Draw.accent();
-        int textColor = Draw.text();
+        int alpha = MathHelper.clamp(
+                Math.round(c.targetHudAlpha * animatedAlpha * 255f),
+                0,
+                255
+        );
+
+        int background = (alpha << 24)
+                | (c.targetHudBackground & 0x00FFFFFF);
+
+        int textColor = (Math.round(animatedAlpha * 255f) << 24)
+                | 0x00FFFFFF;
+
+        int accent = Draw.ACCENT;
 
         Draw.round(
                 ctx,
@@ -55,78 +131,171 @@ public final class TargetHud {
                 y,
                 x + panelWidth,
                 y + panelHeight,
-                Draw.argb(accent, 0.8f)
+                Draw.argb(accent, animatedAlpha * 0.8f)
         );
 
-        int padding = Math.round(8 * scale);
-        int textX = x + padding;
-        int textY = y + padding;
+        int padding = Math.round(7 * scale);
+        int headSize = Math.round(40 * scale);
 
-        String name = target instanceof PlayerEntity player
+        int contentX = x + padding;
+
+        if (c.targetHudShowHead) {
+            drawHead(
+                    ctx,
+                    displayTarget,
+                    contentX,
+                    y + Math.round(9 * scale),
+                    headSize
+            );
+
+            contentX += headSize + Math.round(8 * scale);
+        }
+
+        String name = displayTarget instanceof PlayerEntity player
                 ? player.getGameProfile().getName()
-                : target.getName().getString();
+                : displayTarget.getName().getString();
 
         if (c.targetHudShowName) {
             ctx.drawText(
                     mc.textRenderer,
                     name,
-                    textX,
-                    textY,
+                    contentX,
+                    y + Math.round(7 * scale),
                     textColor,
                     false
             );
         }
 
-        int barY = y + Math.round(25 * scale);
-        int barHeight = Math.max(3, Math.round(5 * scale));
-        int barWidth = panelWidth - padding * 2;
+        int barWidth = x + panelWidth - padding - contentX;
+        int barY = y + Math.round(28 * scale);
+        int barHeight = Math.max(3, Math.round(6 * scale));
 
-        if (c.targetHudShowHealth) {
+        if (c.targetHudShowHealth && barWidth > 0) {
             Draw.round(
                     ctx,
-                    textX,
+                    contentX,
                     barY,
-                    textX + barWidth,
+                    contentX + barWidth,
                     barY + barHeight,
-                    Draw.argb(0x555555, 0.8f)
+                    Draw.argb(0x44444F, animatedAlpha)
             );
 
-            if (progress > 0) {
+            int filledWidth = Math.round(barWidth * progress);
+
+            if (filledWidth > 0) {
                 Draw.round(
                         ctx,
-                        textX,
+                        contentX,
                         barY,
-                        textX + Math.max(1, Math.round(barWidth * progress)),
+                        contentX + filledWidth,
                         barY + barHeight,
-                        Draw.argb(0xFF3B4A, 1f)
+                        Draw.argb(0x55DD88, animatedAlpha)
                 );
             }
         }
 
-        String info = "";
+        StringBuilder info = new StringBuilder();
 
         if (c.targetHudShowHealth) {
-            info = String.format("%.1f HP", health);
+            info.append(formatHealth(health))
+                    .append(" HP");
         }
 
-        if (c.targetHudShowDistance) {
-            double distance = mc.player.distanceTo(target);
-            String distanceText = String.format("%.1f m", distance);
+        if (c.targetHudShowDistance && enabled) {
+            double distance = mc.player.distanceTo(displayTarget);
 
-            info = info.isEmpty()
-                    ? distanceText
-                    : info + "  |  " + distanceText;
+            if (info.length() > 0) {
+                info.append("  |  ");
+            }
+
+            info.append(String.format("%.1f m", distance));
         }
 
-        if (!info.isEmpty()) {
+        if (info.length() > 0) {
             ctx.drawText(
                     mc.textRenderer,
-                    info,
-                    textX,
-                    y + Math.round(35 * scale),
+                    info.toString(),
+                    contentX,
+                    y + Math.round(40 * scale),
                     0xFFD0D0D8,
                     false
             );
         }
+    }
+
+    private static void drawHead(
+            DrawContext ctx,
+            LivingEntity target,
+            int x,
+            int y,
+            int size
+    ) {
+        if (target instanceof AbstractClientPlayerEntity player) {
+            Identifier skin = player.getSkinTextures().texture();
+
+            ctx.drawTexture(
+                    skin,
+                    x,
+                    y,
+                    size,
+                    size,
+                    8f,
+                    8f,
+                    8,
+                    8,
+                    64,
+                    64
+            );
+
+            ctx.drawTexture(
+                    skin,
+                    x,
+                    y,
+                    size,
+                    size,
+                    40f,
+                    8f,
+                    8,
+                    8,
+                    64,
+                    64
+            );
+        } else {
+            ctx.fill(
+                    x,
+                    y,
+                    x + size,
+                    y + size,
+                    0xFF555566
+            );
+
+            String symbol = target.getType().getName().getString();
+
+            if (!symbol.isEmpty()) {
+                symbol = symbol.substring(0, 1).toUpperCase();
+            }
+
+            MinecraftClient mc = MinecraftClient.getInstance();
+
+            int textX = x + (size - mc.textRenderer.getWidth(symbol)) / 2;
+            int textY = y + (size - mc.textRenderer.fontHeight) / 2;
+
+            ctx.drawText(
+                    mc.textRenderer,
+                    symbol,
+                    textX,
+                    textY,
+                    0xFFFFFFFF,
+                    false
+            );
+        }
+    }
+
+    private static String formatHealth(float health) {
+        return String.format(
+                java.util.Locale.ROOT,
+                "%.1f",
+                health
+        );
     }
 }
