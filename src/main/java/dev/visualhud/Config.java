@@ -5,29 +5,37 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import net.fabricmc.loader.api.FabricLoader;
 
+import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
+/**
+ * Central configuration for SHPAKVISUAL.
+ * Keeps the existing Visual HUD settings compatible.
+ */
 public final class Config {
+    private static final Gson GSON =
+            new GsonBuilder().setPrettyPrinting().create();
 
-    private static final Gson GSON = new GsonBuilder()
-            .setPrettyPrinting()
-            .create();
+    private static final Path FILE =
+            FabricLoader.getInstance().getConfigDir()
+                    .resolve("visualhud.json");
 
-    private static final Path FILE = FabricLoader.getInstance()
-            .getConfigDir()
-            .resolve("visualhud.json");
+    private static final Path TEMP_FILE =
+            FILE.resolveSibling("visualhud.json.tmp");
 
-    public static Config I = new Config();
+    public static volatile Config I = new Config();
 
     // General
-    public float targetRange = 3.5f;
+    public float targetRange = 12f;
 
     // Health HUD
     public boolean healthEnabled = true;
-    public boolean healthPlayersOnly = true;
+    public boolean healthPlayersOnly = false;
     public boolean healthShowName = true;
     public boolean healthShowNumber = true;
     public boolean healthSmooth = true;
@@ -36,17 +44,6 @@ public final class Config {
     public int healthOffsetY = 18;
     public int healthColor = 0xFF3B4A;
     public int healthTrailColor = 0xFFC857;
-
-    // Target HUD
-    public boolean targetHudEnabled = true;
-    public boolean targetHudShowName = true;
-    public boolean targetHudShowHealth = true;
-    public boolean targetHudShowDistance = false;
-    public float targetHudScale = 1.0f;
-    public int targetHudOffsetX = 0;
-    public int targetHudOffsetY = 45;
-    public int targetHudBackground = 0x15151D;
-    public float targetHudAlpha = 0.85f;
 
     // Hitboxes
     public boolean hitboxEnabled = true;
@@ -79,114 +76,130 @@ public final class Config {
     public float invScale = 1.0f;
     public float invBgAlpha = 0.65f;
     public int invMargin = 6;
-    public int invOffsetX = 0;
-    public int invOffsetY = 0;
 
-    // Theme Manager
-    public int theme = 0;
-    public int accentColor = 0x7C5CFF;
-    public int backgroundColor = 0x121218;
-    public int panelColor = 0x1B1B24;
-    public int textColor = 0xE6E6EE;
-    public float menuAlpha = 0.95f;
-    public int cornerRadius = 5;
-
-    public static void load() {
-        if (!Files.exists(FILE)) {
-            I = new Config();
-            save();
-            return;
-        }
-
-        try (Reader reader = Files.newBufferedReader(FILE)) {
-            Config loaded = GSON.fromJson(reader, Config.class);
-
-            if (loaded != null) {
-                I = loaded;
-            } else {
-                I = new Config();
-            }
-
-            I.sanitize();
-
-        } catch (Exception e) {
-            System.err.println("[VisualHUD] Failed to load config: " + e.getMessage());
-            I = new Config();
-            save();
-        }
+    private Config() {
     }
 
-    public static void save() {
-        try {
-            Files.createDirectories(FILE.getParent());
+    public static synchronized void load() {
+        Config loaded = new Config();
 
-            I.sanitize();
+        if (Files.isRegularFile(FILE)) {
+            try (Reader reader = Files.newBufferedReader(FILE)) {
+                Config parsed = GSON.fromJson(reader, Config.class);
 
-            try (Writer writer = Files.newBufferedWriter(FILE)) {
-                GSON.toJson(I, writer);
+                if (parsed != null) {
+                    loaded = parsed;
+                }
+            } catch (Exception e) {
+                VisualHudClient.LOGGER.warn(
+                        "Could not read configuration. Using defaults.", e
+                );
             }
-
-        } catch (Exception e) {
-            System.err.println("[VisualHUD] Failed to save config: " + e.getMessage());
         }
-    }
 
-    public static void reset() {
-        I = new Config();
+        loaded.sanitize();
+        I = loaded;
         save();
     }
 
-    private static float clamp(float value, float min, float max) {
+    public static synchronized void save() {
+        Config config = I;
+
+        if (config == null) {
+            config = new Config();
+            config.sanitize();
+            I = config;
+        }
+
+        config.sanitize();
+
+        try {
+            Path parent = FILE.getParent();
+
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+
+            try (Writer writer = Files.newBufferedWriter(TEMP_FILE)) {
+                GSON.toJson(config, writer);
+            }
+
+            try {
+                Files.move(
+                        TEMP_FILE,
+                        FILE,
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE
+                );
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(
+                        TEMP_FILE,
+                        FILE,
+                        StandardCopyOption.REPLACE_EXISTING
+                );
+            }
+
+        } catch (IOException e) {
+            VisualHudClient.LOGGER.warn(
+                    "Could not save configuration.", e
+            );
+
+            try {
+                Files.deleteIfExists(TEMP_FILE);
+            } catch (IOException cleanupError) {
+                VisualHudClient.LOGGER.debug(
+                        "Could not remove temporary config file.",
+                        cleanupError
+                );
+            }
+        }
+    }
+
+    public static synchronized void reset() {
+        I = new Config();
+        I.sanitize();
+        save();
+    }
+
+    private static float cl(float value, float min, float max,
+                            float fallback) {
+        if (!Float.isFinite(value)) {
+            return fallback;
+        }
+
         return Math.max(min, Math.min(max, value));
     }
 
-    private static int clampInt(int value, int min, int max) {
+    private static int cli(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));
     }
 
     private void sanitize() {
-        targetRange = clamp(targetRange, 1f, 6f);
+        // General
+        targetRange = cl(targetRange, 4f, 48f, 12f);
 
-        healthScale = clamp(healthScale, 0.5f, 2.5f);
-        healthOffsetY = clampInt(healthOffsetY, 0, 150);
+        // Health
+        healthScale = cl(healthScale, 0.5f, 2.5f, 1f);
+        healthOffsetY = cli(healthOffsetY, -40, 120);
 
-        targetHudScale = clamp(targetHudScale, 0.5f, 2.5f);
-        targetHudOffsetX = clampInt(targetHudOffsetX, -1000, 1000);
-        targetHudOffsetY = clampInt(targetHudOffsetY, -1000, 1000);
-        targetHudAlpha = clamp(targetHudAlpha, 0f, 1f);
+        // Hitboxes
+        hitboxMode = cli(hitboxMode, 0, 2);
+        hitboxAlpha = cl(hitboxAlpha, 0.05f, 1f, 0.9f);
+        hitboxFillAlpha = cl(hitboxFillAlpha, 0f, 0.8f, 0.12f);
+        hitboxExpand = cl(hitboxExpand, -0.2f, 0.5f, 0f);
+        hitboxFlashMs = cli(hitboxFlashMs, 50, 2000);
+        hitboxRange = cl(hitboxRange, 4f, 96f, 24f);
 
-        hitboxMode = clampInt(hitboxMode, 0, 2);
-        hitboxAlpha = clamp(hitboxAlpha, 0f, 1f);
-        hitboxFillAlpha = clamp(hitboxFillAlpha, 0f, 1f);
-        hitboxExpand = clamp(hitboxExpand, -0.5f, 1f);
-        hitboxFlashMs = clampInt(hitboxFlashMs, 50, 2000);
-        hitboxRange = clamp(hitboxRange, 1f, 64f);
+        // Target ESP
+        espStyle = cli(espStyle, 0, 2);
+        espAlpha = cl(espAlpha, 0.05f, 1f, 0.95f);
+        espSpeed = cl(espSpeed, 0.1f, 5f, 1f);
+        espSize = cl(espSize, 0.5f, 2f, 1f);
 
-        espStyle = clampInt(espStyle, 0, 2);
-        espAlpha = clamp(espAlpha, 0f, 1f);
-        espSpeed = clamp(espSpeed, 0.1f, 5f);
-        espSize = clamp(espSize, 0.5f, 2f);
-
-        invAnchor = clampInt(invAnchor, 0, 3);
-        invScale = clamp(invScale, 0.4f, 3f);
-        invBgAlpha = clamp(invBgAlpha, 0f, 1f);
-        invMargin = clampInt(invMargin, 0, 100);
-        invOffsetX = clampInt(invOffsetX, -1000, 1000);
-        invOffsetY = clampInt(invOffsetY, -1000, 1000);
-
-        theme = clampInt(theme, 0, 5);
-        menuAlpha = clamp(menuAlpha, 0.2f, 1f);
-        cornerRadius = clampInt(cornerRadius, 0, 16);
-
-        accentColor &= 0xFFFFFF;
-        backgroundColor &= 0xFFFFFF;
-        panelColor &= 0xFFFFFF;
-        textColor &= 0xFFFFFF;
-        healthColor &= 0xFFFFFF;
-        healthTrailColor &= 0xFFFFFF;
-        hitboxColor &= 0xFFFFFF;
-        hitboxHitColor &= 0xFFFFFF;
-        espColor &= 0xFFFFFF;
-        targetHudBackground &= 0xFFFFFF;
+        // Inventory
+        invAnchor = cli(invAnchor, 0, 3);
+        invScale = cl(invScale, 0.4f, 3f, 1f);
+        invBgAlpha = cl(invBgAlpha, 0f, 1f, 0.65f);
+        invMargin = cli(invMargin, 0, 200);
     }
 }
