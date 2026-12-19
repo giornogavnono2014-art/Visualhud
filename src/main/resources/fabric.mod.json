@@ -3,13 +3,17 @@
   "schemaVersion": 1,
   "id": "visualhud",
   "version": "${version}",
-  "name": "Visual HUD",
-  "description": "Health hearts under the crosshair, hitbox customization, target highlight and inventory HUD with one settings menu (Right Shift).",
-  "authors": ["you"],
+  "name": "SHPAKVISUAL",
+  "description": "Advanced client-side visual HUD mod with customizable target HUD, ESP, health display, inventory HUD and settings menu.",
+  "authors": [
+    "SHPAKVISUAL Team"
+  ],
   "license": "MIT",
   "environment": "client",
   "entrypoints": {
-    "client": ["dev.visualhud.VisualHudClient"]
+    "client": [
+      "dev.visualhud.VisualHudClient"
+    ]
   },
   "depends": {
     "fabricloader": ">=0.16.0",
