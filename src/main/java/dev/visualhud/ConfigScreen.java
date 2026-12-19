@@ -1,339 +1,642 @@
 
 package dev.visualhud;
 
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.screen.narration.NarrationMessageBuilder;
+import net.minecraft.client.gui.widget.ClickableWidget;
 import net.minecraft.text.Text;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
-public final class ConfigScreen extends Screen {
-
+public class ConfigScreen extends Screen {
     private static final String[] TABS = {
-            "Health", "Hitbox", "Target ESP",
-            "Inventory", "Target HUD", "Themes"
+            "Health", "Hitbox", "Target ESP", "Inventory", "General"
     };
 
-    private int tab = 0;
+    private static final int SIDE_W = 104;
+    private static final int CTRL_W = 150;
+
+    private static int lastTab = 0;
+
     private final Screen parent;
 
-    private final List<Option> options = new ArrayList<>();
+    private final List<ClickableWidget> scrollWidgets = new ArrayList<>();
+    private final Map<ClickableWidget, Integer> originalY = new IdentityHashMap<>();
 
-    private static final class Option {
-        final String name;
-        final Supplier<String> value;
-        final Consumer<Integer> change;
+    private int px, py, pw, ph;
+    private int tab = lastTab;
+    private int rowX, rowW;
 
-        Option(String name, Supplier<String> value, Consumer<Integer> change) {
-            this.name = name;
-            this.value = value;
-            this.change = change;
-        }
-    }
+    private int scroll;
+    private int maxScroll;
 
     public ConfigScreen(Screen parent) {
-        super(Text.literal("VisualHUD"));
+        super(Text.literal("SHPAKVISUAL"));
         this.parent = parent;
     }
 
     @Override
     protected void init() {
-        buildOptions();
+        scrollWidgets.clear();
+        originalY.clear();
+        scroll = 0;
+        maxScroll = 0;
 
-        int tabWidth = Math.min(88, Math.max(48, (width - 24) / 6));
-        int totalWidth = tabWidth * 6;
-        int startX = (width - totalWidth) / 2;
+        pw = Math.min(500, width - 16);
+        ph = Math.min(330, height - 16);
+
+        px = (width - pw) / 2;
+        py = (height - ph) / 2;
 
         for (int i = 0; i < TABS.length; i++) {
-            final int selected = i;
+            final int idx = i;
 
-            addDrawableChild(ButtonWidget.builder(
-                    Text.literal(TABS[i]),
-                    button -> {
-                        tab = selected;
+            addDrawableChild(new FlatButton(
+                    px + 8,
+                    py + 46 + i * 24,
+                    SIDE_W - 16,
+                    20,
+                    () -> TABS[idx],
+                    () -> {
+                        tab = idx;
+                        lastTab = idx;
                         clearAndInit();
-                    }
-            ).dimensions(startX + i * tabWidth, 32, tabWidth - 2, 20).build());
+                    },
+                    () -> tab == idx
+            ));
         }
 
-        int panelWidth = Math.min(420, width - 30);
-        int start = (width - panelWidth) / 2;
-        int rowY = 65;
-        int rowHeight = 27;
+        rowX = px + SIDE_W + 14;
+        rowW = pw - SIDE_W - 28;
 
-        for (int i = 0; i < options.size(); i++) {
-            Option option = options.get(i);
-            int y = rowY + i * rowHeight;
-
-            addDrawableChild(ButtonWidget.builder(
-                    Text.literal("-"),
-                    button -> {
-                        option.change.accept(-1);
-                        Config.save();
-                        clearAndInit();
-                    }
-            ).dimensions(start, y, 28, 20).build());
-
-            addDrawableChild(ButtonWidget.builder(
-                    Text.literal(option.name + ": " + option.value.get()),
-                    button -> {
-                        option.change.accept(1);
-                        Config.save();
-                        clearAndInit();
-                    }
-            ).dimensions(start + 32, y, panelWidth - 92, 20).build());
-
-            addDrawableChild(ButtonWidget.builder(
-                    Text.literal("+"),
-                    button -> {
-                        option.change.accept(1);
-                        Config.save();
-                        clearAndInit();
-                    }
-            ).dimensions(start + panelWidth - 56, y, 28, 20).build());
-        }
-
-        addDrawableChild(ButtonWidget.builder(
-                Text.literal("Reset"),
-                button -> {
-                    Config.reset();
-                    clearAndInit();
-                }
-        ).dimensions(width / 2 - 100, height - 32, 90, 20).build());
-
-        addDrawableChild(ButtonWidget.builder(
-                Text.literal("Done"),
-                button -> close()
-        ).dimensions(width / 2 + 10, height - 32, 90, 20).build());
-    }
-
-    private void buildOptions() {
-        options.clear();
+        int y = py + 44;
         Config c = Config.I;
 
         switch (tab) {
             case 0 -> {
-                bool("Enabled", () -> c.healthEnabled,
+                y = toggle(y, "Enabled", () -> c.healthEnabled,
                         v -> c.healthEnabled = v);
-                bool("Players only", () -> c.healthPlayersOnly,
+                y = toggle(y, "Players only", () -> c.healthPlayersOnly,
                         v -> c.healthPlayersOnly = v);
-                bool("Show name", () -> c.healthShowName,
+                y = toggle(y, "Show name", () -> c.healthShowName,
                         v -> c.healthShowName = v);
-                bool("Show number", () -> c.healthShowNumber,
+                y = toggle(y, "Show numbers", () -> c.healthShowNumber,
                         v -> c.healthShowNumber = v);
-                bool("Smooth animation", () -> c.healthSmooth,
+                y = toggle(y, "Damage trail", () -> c.healthSmooth,
                         v -> c.healthSmooth = v);
-                bool("Absorption", () -> c.healthAbsorption,
+                y = toggle(y, "Absorption hearts", () -> c.healthAbsorption,
                         v -> c.healthAbsorption = v);
-                decimal("Scale", () -> c.healthScale,
-                        v -> c.healthScale = v, 0.1f, 0.5f, 2.5f);
-                integer("Offset Y", () -> c.healthOffsetY,
-                        v -> c.healthOffsetY = v, 2, 0, 150);
-                color("Health color", () -> c.healthColor,
-                        v -> c.healthColor = v);
-                color("Trail color", () -> c.healthTrailColor,
-                        v -> c.healthTrailColor = v);
-                decimal("Target range", () -> c.targetRange,
-                        v -> c.targetRange = v, 0.5f, 1f, 6f);
+
+                y = slider(y, "Scale", 0.6f, 2f, 0.05f, "%.2fx",
+                        () -> c.healthScale, v -> c.healthScale = v);
+
+                y = slider(y, "Vertical offset", 0f, 80f, 1f, "%.0f px",
+                        () -> (float) c.healthOffsetY,
+                        v -> c.healthOffsetY = Math.round(v));
+
+                y = color(y, "Heart color",
+                        () -> c.healthColor, v -> c.healthColor = v);
+
+                y = color(y, "Trail color",
+                        () -> c.healthTrailColor, v -> c.healthTrailColor = v);
             }
 
             case 1 -> {
-                bool("Enabled", () -> c.hitboxEnabled,
+                y = toggle(y, "Enabled", () -> c.hitboxEnabled,
                         v -> c.hitboxEnabled = v);
-                cycle("Mode", () -> c.hitboxMode,
-                        v -> c.hitboxMode = v, 3);
-                bool("Fill", () -> c.hitboxFill,
+
+                y = cycle(y, "Show for",
+                        new String[]{"Target only", "Players", "All living"},
+                        () -> c.hitboxMode, v -> c.hitboxMode = v);
+
+                y = toggle(y, "Translucent fill", () -> c.hitboxFill,
                         v -> c.hitboxFill = v);
-                bool("Hit flash", () -> c.hitboxHitFlash,
+
+                y = toggle(y, "Hit flash", () -> c.hitboxHitFlash,
                         v -> c.hitboxHitFlash = v);
-                decimal("Line alpha", () -> c.hitboxAlpha,
-                        v -> c.hitboxAlpha = v, 0.05f, 0f, 1f);
-                decimal("Fill alpha", () -> c.hitboxFillAlpha,
-                        v -> c.hitboxFillAlpha = v, 0.05f, 0f, 1f);
-                decimal("Expand", () -> c.hitboxExpand,
-                        v -> c.hitboxExpand = v, 0.05f, -0.5f, 1f);
-                integer("Flash ms", () -> c.hitboxFlashMs,
-                        v -> c.hitboxFlashMs = v, 50, 50, 2000);
-                decimal("Range", () -> c.hitboxRange,
-                        v -> c.hitboxRange = v, 1f, 1f, 64f);
-                color("Hitbox color", () -> c.hitboxColor,
-                        v -> c.hitboxColor = v);
-                color("Hit color", () -> c.hitboxHitColor,
-                        v -> c.hitboxHitColor = v);
+
+                y = slider(y, "Line opacity", 0.1f, 1f, 0.05f, "%.2f",
+                        () -> c.hitboxAlpha, v -> c.hitboxAlpha = v);
+
+                y = slider(y, "Fill opacity", 0.02f, 0.6f, 0.02f, "%.2f",
+                        () -> c.hitboxFillAlpha, v -> c.hitboxFillAlpha = v);
+
+                y = slider(y, "Size offset", -0.1f, 0.3f, 0.01f, "%.2f",
+                        () -> c.hitboxExpand, v -> c.hitboxExpand = v);
+
+                y = slider(y, "Flash duration", 100f, 1000f, 50f, "%.0f ms",
+                        () -> (float) c.hitboxFlashMs,
+                        v -> c.hitboxFlashMs = Math.round(v));
+
+                y = slider(y, "Range", 4f, 64f, 1f, "%.0f m",
+                        () -> c.hitboxRange, v -> c.hitboxRange = v);
+
+                y = color(y, "Hitbox color",
+                        () -> c.hitboxColor, v -> c.hitboxColor = v);
+
+                y = color(y, "Hit flash color",
+                        () -> c.hitboxHitColor, v -> c.hitboxHitColor = v);
             }
 
             case 2 -> {
-                bool("Enabled", () -> c.espEnabled,
+                y = toggle(y, "Enabled", () -> c.espEnabled,
                         v -> c.espEnabled = v);
-                cycle("Style", () -> c.espStyle,
-                        v -> c.espStyle = v, 3);
-                bool("Rainbow", () -> c.espRainbow,
+
+                y = cycle(y, "Style",
+                        new String[]{"Ring", "Brackets", "Ring + brackets"},
+                        () -> c.espStyle, v -> c.espStyle = v);
+
+                y = toggle(y, "Rainbow", () -> c.espRainbow,
                         v -> c.espRainbow = v);
-                decimal("Alpha", () -> c.espAlpha,
-                        v -> c.espAlpha = v, 0.05f, 0f, 1f);
-                decimal("Speed", () -> c.espSpeed,
-                        v -> c.espSpeed = v, 0.1f, 0.1f, 5f);
-                decimal("Size", () -> c.espSize,
-                        v -> c.espSize = v, 0.1f, 0.5f, 2f);
-                color("ESP color", () -> c.espColor,
-                        v -> c.espColor = v);
+
+                y = slider(y, "Opacity", 0.1f, 1f, 0.05f, "%.2f",
+                        () -> c.espAlpha, v -> c.espAlpha = v);
+
+                y = slider(y, "Ring speed", 0.3f, 3f, 0.1f, "%.1fx",
+                        () -> c.espSpeed, v -> c.espSpeed = v);
+
+                y = slider(y, "Size", 0.7f, 1.6f, 0.05f, "%.2fx",
+                        () -> c.espSize, v -> c.espSize = v);
+
+                y = color(y, "Color",
+                        () -> c.espColor, v -> c.espColor = v);
             }
 
             case 3 -> {
-                bool("Enabled", () -> c.invEnabled,
+                y = toggle(y, "Enabled", () -> c.invEnabled,
                         v -> c.invEnabled = v);
-                cycle("Anchor", () -> c.invAnchor,
-                        v -> c.invAnchor = v, 4);
-                bool("Item counts", () -> c.invCounts,
+
+                y = cycle(y, "Position",
+                        new String[]{"Top left", "Top right",
+                                "Bottom left", "Bottom right"},
+                        () -> c.invAnchor, v -> c.invAnchor = v);
+
+                y = toggle(y, "Item counts", () -> c.invCounts,
                         v -> c.invCounts = v);
-                bool("Slot background", () -> c.invSlotBg,
+
+                y = toggle(y, "Slot backgrounds", () -> c.invSlotBg,
                         v -> c.invSlotBg = v);
-                bool("Armor", () -> c.invArmor,
+
+                y = toggle(y, "Armor + offhand", () -> c.invArmor,
                         v -> c.invArmor = v);
-                decimal("Scale", () -> c.invScale,
-                        v -> c.invScale = v, 0.1f, 0.4f, 3f);
-                decimal("Background alpha", () -> c.invBgAlpha,
-                        v -> c.invBgAlpha = v, 0.05f, 0f, 1f);
-                integer("Margin", () -> c.invMargin,
-                        v -> c.invMargin = v, 2, 0, 100);
-                integer("Offset X", () -> c.invOffsetX,
-                        v -> c.invOffsetX = v, 5, -1000, 1000);
-                integer("Offset Y", () -> c.invOffsetY,
-                        v -> c.invOffsetY = v, 5, -1000, 1000);
+
+                y = slider(y, "Scale", 0.6f, 2f, 0.05f, "%.2fx",
+                        () -> c.invScale, v -> c.invScale = v);
+
+                y = slider(y, "Background opacity", 0f, 1f, 0.05f, "%.2f",
+                        () -> c.invBgAlpha, v -> c.invBgAlpha = v);
+
+                y = slider(y, "Margin", 0f, 60f, 1f, "%.0f px",
+                        () -> (float) c.invMargin,
+                        v -> c.invMargin = Math.round(v));
             }
 
-            case 4 -> {
-                bool("Enabled", () -> c.targetHudEnabled,
-                        v -> c.targetHudEnabled = v);
-                bool("Show name", () -> c.targetHudShowName,
-                        v -> c.targetHudShowName = v);
-                bool("Show health", () -> c.targetHudShowHealth,
-                        v -> c.targetHudShowHealth = v);
-                bool("Show distance", () -> c.targetHudShowDistance,
-                        v -> c.targetHudShowDistance = v);
-                decimal("Scale", () -> c.targetHudScale,
-                        v -> c.targetHudScale = v, 0.1f, 0.5f, 2.5f);
-                integer("Offset X", () -> c.targetHudOffsetX,
-                        v -> c.targetHudOffsetX = v, 5, -1000, 1000);
-                integer("Offset Y", () -> c.targetHudOffsetY,
-                        v -> c.targetHudOffsetY = v, 5, -1000, 1000);
-                decimal("Background alpha", () -> c.targetHudAlpha,
-                        v -> c.targetHudAlpha = v, 0.05f, 0f, 1f);
-                color("Background color", () -> c.targetHudBackground,
-                        v -> c.targetHudBackground = v);
-            }
+            default -> {
+                y = slider(y, "Target range", 4f, 48f, 1f, "%.0f blocks",
+                        () -> c.targetRange, v -> c.targetRange = v);
 
-            case 5 -> {
-                cycle("Theme", () -> c.theme,
-                        v -> c.theme = v, 6);
-                color("Accent color", () -> c.accentColor,
-                        v -> c.accentColor = v);
-                color("Background color", () -> c.backgroundColor,
-                        v -> c.backgroundColor = v);
-                color("Panel color", () -> c.panelColor,
-                        v -> c.panelColor = v);
-                color("Text color", () -> c.textColor,
-                        v -> c.textColor = v);
-                decimal("Menu alpha", () -> c.menuAlpha,
-                        v -> c.menuAlpha = v, 0.05f, 0.2f, 1f);
-                integer("Corner radius", () -> c.cornerRadius,
-                        v -> c.cornerRadius = v, 1, 0, 16);
+                addScrollable(new FlatButton(
+                        rowX,
+                        y + 10,
+                        CTRL_W,
+                        20,
+                        () -> "Reset all settings",
+                        () -> {
+                            Config.reset();
+                            clearAndInit();
+                        },
+                        () -> false
+                ));
+                y += 34;
+            }
+        }
+
+        int visibleHeight = ph - 54;
+        int contentHeight = y - (py + 44);
+
+        maxScroll = Math.max(0, contentHeight - visibleHeight);
+    }
+
+    private void addScrollable(ClickableWidget widget) {
+        addDrawableChild(widget);
+        scrollWidgets.add(widget);
+        originalY.put(widget, widget.getY());
+    }
+
+    private int toggle(int y, String label,
+                       BooleanSupplier get, Consumer<Boolean> set) {
+        addScrollable(new Toggle(rowX, y, rowW, label, get, set));
+        return y + 20;
+    }
+
+    private int slider(int y, String label,
+                       float min, float max, float step, String format,
+                       Supplier<Float> get, Consumer<Float> set) {
+        addScrollable(new Slider(
+                rowX, y, rowW, label, min, max, step, format, get, set
+        ));
+        return y + 20;
+    }
+
+    private int cycle(int y, String label, String[] options,
+                      IntSupplier get, IntConsumer set) {
+        addScrollable(new Cycle(rowX, y, rowW, label, options, get, set));
+        return y + 20;
+    }
+
+    private int color(int y, String label,
+                      IntSupplier get, IntConsumer set) {
+        addScrollable(new ColorPick(rowX, y, rowW, label, get, set));
+        return y + 31;
+    }
+
+    private void updateScrollPositions() {
+        for (ClickableWidget widget : scrollWidgets) {
+            Integer base = originalY.get(widget);
+            if (base != null) {
+                widget.setY(base - scroll);
             }
         }
     }
 
-    private void bool(String name, Supplier<Boolean> get,
-                      Consumer<Boolean> set) {
-        options.add(new Option(name,
-                () -> get.get() ? "ON" : "OFF",
-                direction -> set.accept(!get.get())));
-    }
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY,
+                                 double horizontalAmount, double verticalAmount) {
+        if (mouseX >= px + SIDE_W && mouseX <= px + pw
+                && mouseY >= py + 36 && mouseY <= py + ph) {
 
-    private void cycle(String name, Supplier<Integer> get,
-                       Consumer<Integer> set, int count) {
-        options.add(new Option(name,
-                () -> String.valueOf(get.get()),
-                direction -> set.accept(
-                        Math.floorMod(get.get() + direction, count))));
-    }
+            if (maxScroll > 0) {
+                int amount = verticalAmount > 0 ? -24 : 24;
+                scroll = Math.max(0, Math.min(maxScroll, scroll + amount));
+                updateScrollPositions();
+                return true;
+            }
+        }
 
-    private void integer(String name, Supplier<Integer> get,
-                         Consumer<Integer> set, int step,
-                         int min, int max) {
-        options.add(new Option(name,
-                () -> String.valueOf(get.get()),
-                direction -> set.accept(
-                        Math.max(min, Math.min(max,
-                                get.get() + direction * step)))));
-    }
-
-    private void decimal(String name, Supplier<Float> get,
-                         Consumer<Float> set, float step,
-                         float min, float max) {
-        options.add(new Option(name,
-                () -> String.format("%.2f", get.get()),
-                direction -> set.accept(
-                        Math.max(min, Math.min(max,
-                                get.get() + direction * step)))));
-    }
-
-    private void color(String name, Supplier<Integer> get,
-                       Consumer<Integer> set) {
-        int[] colors = {
-                0xFFFFFF, 0xFF1744, 0xFF9100, 0xFFEA00,
-                0x00E676, 0x00E5FF, 0x2979FF, 0xB388FF,
-                0xD500F9, 0x000000
-        };
-
-        options.add(new Option(name,
-                () -> String.format("#%06X", get.get() & 0xFFFFFF),
-                direction -> {
-                    int current = get.get() & 0xFFFFFF;
-                    int index = 0;
-
-                    for (int i = 0; i < colors.length; i++) {
-                        if (colors[i] == current) {
-                            index = i;
-                            break;
-                        }
-                    }
-
-                    set.accept(colors[Math.floorMod(
-                            index + direction, colors.length)]);
-                }));
+        return super.mouseScrolled(
+                mouseX, mouseY, horizontalAmount, verticalAmount
+        );
     }
 
     @Override
-    public void render(DrawContext context, int mouseX,
-                       int mouseY, float delta) {
-        renderBackground(context, mouseX, mouseY, delta);
+    public void renderBackground(DrawContext ctx, int mx, int my, float delta) {
+        ctx.fill(0, 0, width, height, 0x99000000);
 
-        int panelWidth = Math.min(440, width - 20);
-        int left = (width - panelWidth) / 2;
+        Draw.round(ctx, px - 1, py - 1,
+                px + pw + 1, py + ph + 1, 0x557C5CFF);
 
-        context.fill(left - 8, 20, left + panelWidth + 8,
-                height - 20, 0xE6121218);
+        Draw.round(ctx, px, py, px + pw, py + ph, 0xF0121218);
 
-        context.drawCenteredTextWithShadow(
-                textRenderer, "VisualHUD",
-                width / 2, 8, 0xFFFFFFFF);
+        ctx.fill(px + 1, py + 1,
+                px + SIDE_W, py + ph - 1, 0xF00D0D12);
 
-        context.drawCenteredTextWithShadow(
+        ctx.fill(px + SIDE_W, py + 34,
+                px + pw - 1, py + 35, 0x337C5CFF);
+    }
+
+    @Override
+    public void render(DrawContext ctx, int mx, int my, float delta) {
+        ctx.enableScissor(px + 1, py + 36, px + pw - 1, py + ph - 1);
+        super.render(ctx, mx, my, delta);
+        ctx.disableScissor();
+
+        ctx.drawTextWithShadow(
+                textRenderer, "SHPAKVISUAL",
+                px + 14, py + 14, Draw.ACCENT
+        );
+
+        ctx.drawTextWithShadow(
+                textRenderer, "Right Shift - close",
+                px + 10, py + ph - 14, 0xFF6E6E80
+        );
+
+        ctx.drawTextWithShadow(
                 textRenderer, TABS[tab],
-                width / 2, 55, 0xFF7C5CFF);
+                rowX, py + 14, 0xFFFFFFFF
+        );
 
-        super.render(context, mouseX, mouseY, delta);
+        if (tab == 0) {
+            HealthHud.draw(
+                    ctx, textRenderer,
+                    px + pw - 80, py + 9,
+                    0.7f, null, 13.5f, 17f, 20f, 0f, false
+            );
+        }
+
+        if (maxScroll > 0) {
+            int trackX = px + pw - 7;
+            int trackY = py + 42;
+            int trackH = ph - 58;
+
+            ctx.fill(trackX, trackY,
+                    trackX + 2, trackY + trackH, 0x553A3A48);
+
+            int thumbH = Math.max(
+                    16,
+                    (int) (trackH * (trackH / (float) (trackH + maxScroll)))
+            );
+
+            int thumbY = trackY + (int) (
+                    (trackH - thumbH) * (scroll / (float) maxScroll)
+            );
+
+            Draw.round(
+                    ctx,
+                    trackX - 1, thumbY,
+                    trackX + 3, thumbY + thumbH,
+                    Draw.ACCENT
+            );
+        }
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == GLFW.GLFW_KEY_RIGHT_SHIFT
+                || keyCode == GLFW.GLFW_KEY_ESCAPE) {
+            close();
+            return true;
+        }
+
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean shouldPause() {
+        return false;
     }
 
     @Override
     public void close() {
-        Config.save();
         if (client != null) {
             client.setScreen(parent);
         }
     }
-}
+
+    @Override
+    public void removed() {
+        Config.save();
+    }
+
+    private abstract static class Row extends ClickableWidget {
+        protected final int rowX;
+        protected final String label;
+
+        Row(int rowX, int y, int rowW, int h, String label) {
+            super(
+                    rowX + rowW - CTRL_W,
+                    y,
+                    CTRL_W,
+                    h,
+                    Text.empty()
+            );
+
+            this.rowX = rowX;
+            this.label = label;
+        }
+
+        @Override
+        public void renderWidget(DrawContext ctx, int mx, int my, float delta) {
+            MinecraftClient mc = MinecraftClient.getInstance();
+
+            ctx.drawTextWithShadow(
+                    mc.textRenderer,
+                    label,
+                    rowX,
+                    getY() + (getHeight() - 8) / 2 + 1,
+                    0xFFD0D0DC
+            );
+
+            control(ctx, mc, mx, my);
+        }
+
+        protected abstract void control(
+                DrawContext ctx, MinecraftClient mc, int mx, int my
+        );
+
+        @Override
+        public void appendClickableNarrations(NarrationMessageBuilder builder) {
+        }
+    }
+
+    private static final class Toggle extends Row {
+        private final BooleanSupplier get;
+        private final Consumer<Boolean> set;
+
+        Toggle(int x, int y, int w, String label,
+               BooleanSupplier get, Consumer<Boolean> set) {
+            super(x, y, w, 16, label);
+            this.get = get;
+            this.set = set;
+        }
+
+        @Override
+        protected void control(DrawContext ctx, MinecraftClient mc,
+                               int mx, int my) {
+            boolean on = get.getAsBoolean();
+
+            int x = getX() + getWidth() - 30;
+            int y = getY() + 2;
+
+            Draw.round(
+                    ctx, x, y, x + 28, y + 12,
+                    on ? Draw.ACCENT : 0xFF34343F
+            );
+
+            if (isHovered()) {
+                Draw.border(ctx, x - 1, y - 1,
+                        x + 29, y + 13, 0x55FFFFFF);
+            }
+
+            int kx = on ? x + 16 : x + 2;
+
+            ctx.fill(
+                    kx, y + 2, kx + 10, y + 10,
+                    0xFFFFFFFF
+            );
+        }
+
+        @Override
+        public void onClick(double mouseX, double mouseY) {
+            set.accept(!get.getAsBoolean());
+        }
+    }
+
+    private static final class Slider extends Row {
+        private final float min;
+        private final float max;
+        private final float step;
+        private final String format;
+        private final Supplier<Float> get;
+        private final Consumer<Float> set;
+
+        Slider(int x, int y, int w, String label,
+               float min, float max, float step, String format,
+               Supplier<Float> get, Consumer<Float> set) {
+            super(x, y, w, 16, label);
+
+            this.min = min;
+            this.max = max;
+            this.step = step;
+            this.format = format;
+            this.get = get;
+            this.set = set;
+        }
+
+        @Override
+        protected void control(DrawContext ctx, MinecraftClient mc,
+                               int mx, int my) {
+            float value = get.get();
+
+            float t = Math.max(
+                    0f,
+                    Math.min(1f, (value - min) / (max - min))
+            );
+
+            int x = getX();
+            int w = getWidth();
+            int cy = getY() + 8;
+
+            ctx.fill(x, cy - 2, x + w, cy + 2, 0xFF2A2A36);
+
+            ctx.fill(
+                    x, cy - 2,
+                    x + Math.round(w * t), cy + 2,
+                    Draw.ACCENT
+            );
+
+            int kx = x + Math.round((w - 6) * t);
+
+            ctx.fill(
+                    kx, cy - 6, kx + 6, cy + 6,
+                    isHovered() ? 0xFFFFFFFF : 0xFFE0E0EA
+            );
+
+            String valueText = String.format(Locale.ROOT, format, value);
+
+            ctx.drawTextWithShadow(
+                    mc.textRenderer,
+                    valueText,
+                    x - 8 - mc.textRenderer.getWidth(valueText),
+                    getY() + 4,
+                    0xFF9A9AAE
+            );
+        }
+
+        private void setFrom(double mouseX) {
+            double t = Math.max(
+                    0,
+                    Math.min(1, (mouseX - getX()) / getWidth())
+            );
+
+            float value = min + (float) t * (max - min);
+
+            if (step > 0) {
+                value = Math.round(value / step) * step;
+            }
+
+            value = Math.max(min, Math.min(max, value));
+
+            if (Math.abs(value) < 1.0E-4f) {
+                value = 0f;
+            }
+
+            set.accept(value);
+        }
+
+        @Override
+        public void onClick(double mouseX, double mouseY) {
+            setFrom(mouseX);
+        }
+
+        @Override
+        public void onDrag(double mouseX, double mouseY,
+                           double deltaX, double deltaY) {
+            setFrom(mouseX);
+        }
+    }
+
+    private static final class Cycle extends Row {
+        private final String[] options;
+        private final IntSupplier get;
+        private final IntConsumer set;
+
+        Cycle(int x, int y, int w, String label,
+              String[] options, IntSupplier get, IntConsumer set) {
+            super(x, y, w, 16, label);
+            this.options = options;
+            this.get = get;
+            this.set = set;
+        }
+
+        @Override
+        protected void control(DrawContext ctx, MinecraftClient mc,
+                               int mx, int my) {
+            int x = getX();
+            int y = getY();
+            int w = getWidth();
+            int h = getHeight();
+
+            Draw.round(
+                    ctx, x, y, x + w, y + h,
+                    isHovered() ? 0xFF2C2C3A : 0xFF22222C
+            );
+
+            Draw.border(
+                    ctx, x, y, x + w, y + h,
+                    0x337C5CFF
+            );
+
+            String value = options[
+                    Math.floorMod(get.getAsInt(), options.length)
+            ];
+
+            ctx.drawCenteredTextWithShadow(
+                    mc.textRenderer,
+                    value,
+                    x + w / 2,
+                    y + (h - 8) / 2 + 1,
+                    0xFFFFFFFF
+            );
+        }
+
+        @Override
+        public void onClick(double mouseX, double mouseY) {
+            set.accept(
+                    (get.getAsInt() + 1) % options.length
+            );
+        }
+    }
+
+    private static final class ColorPick extends Row {
+        private static final int[] PRESETS = {
+                0xFF1744,
+                0xFF9100,
+                0xFFEA00,
+                0x00E676,
+                0x00E5FF,
+                0x2979FF,
+                0xD500F9,
+                0xFFFFFF
+        };
+
+        private final IntSupplier get;
+        private final IntConsumer set;
+
+        private boolean dragHue;
+
+        ColorPick(int x, int y, int w, String label,
+                  IntSupplier get, IntConsumer set) {
+            super(x, y, w, 26, label);
+    
