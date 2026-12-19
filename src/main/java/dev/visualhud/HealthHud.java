@@ -9,11 +9,21 @@ import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.Identifier;
 
 public final class HealthHud {
-    private static final Identifier HEARTS =
+
+    private static final Identifier CONTAINER =
+            Identifier.ofVanilla("textures/gui/sprites/hud/heart/container.png");
+
+    private static final Identifier FULL =
             Identifier.ofVanilla("textures/gui/sprites/hud/heart/full.png");
 
-    private static final Identifier HALF_HEART =
+    private static final Identifier HALF =
             Identifier.ofVanilla("textures/gui/sprites/hud/heart/half.png");
+
+    private static final Identifier ABSORB_FULL =
+            Identifier.ofVanilla("textures/gui/sprites/hud/heart/absorbing_full.png");
+
+    private static final Identifier ABSORB_HALF =
+            Identifier.ofVanilla("textures/gui/sprites/hud/heart/absorbing_half.png");
 
     private HealthHud() {}
 
@@ -21,85 +31,132 @@ public final class HealthHud {
         Config c = Config.I;
         LivingEntity target = TargetTracker.hudTarget;
 
-        if (!c.healthEnabled || target == null || mc.player == null) {
-            return;
-        }
+        if (!c.healthEnabled || target == null || mc.player == null) return;
 
-        if (c.healthPlayersOnly && !(target instanceof PlayerEntity)) {
-            return;
-        }
+        if (c.healthPlayersOnly && !(target instanceof PlayerEntity)) return;
 
         float health = Math.max(0, target.getHealth());
-        float absorption = Math.max(0, target.getAbsorptionAmount());
+        float absorption = c.healthAbsorption
+                ? Math.max(0, target.getAbsorptionAmount()) : 0;
 
-        int total = (int) Math.ceil(health / 2f);
-        int golden = c.healthAbsorption
-                ? (int) Math.ceil(absorption / 2f)
-                : 0;
+        int normalCount = Math.min(20, (int) Math.ceil(health / 2f));
+        int absorptionCount = Math.min(
+                20 - normalCount,
+                (int) Math.ceil(absorption / 2f)
+        );
 
-        int count = Math.min(20, total + golden);
+        int count = normalCount + absorptionCount;
         if (count <= 0) return;
 
-        int centerX = mc.getWindow().getScaledWidth() / 2;
-
-        int scale = Math.max(1, Math.round(9 * c.healthScale));
+        int scale = Math.max(6, Math.round(9 * c.healthScale));
         int gap = Math.max(1, Math.round(2 * c.healthScale));
+        int step = scale + gap;
 
-        int totalWidth = count * scale + (count - 1) * gap;
-        int startX = centerX - totalWidth / 2;
-        int y = mc.getWindow().getScaledHeight() / 2 - c.healthOffsetY;
+        int heartsWidth = count * step - gap;
 
-        for (int i = 0; i < count; i++) {
-            boolean isAbsorption = i >= total;
-            int heartIndex = isAbsorption ? i - total : i;
+        int centerX = mc.getWindow().getScaledWidth() / 2;
+        int centerY = mc.getWindow().getScaledHeight() / 2;
 
-            float value = isAbsorption
-                    ? absorption - heartIndex * 2f
-                    : health - heartIndex * 2f;
+        int x = centerX - heartsWidth / 2;
+        int y = centerY - c.healthOffsetY;
 
-            boolean half = value > 0 && value < 2f;
-            int x = startX + i * (scale + gap);
+        String name = c.healthShowName
+                ? target.getName().getString() : "";
 
-            Identifier texture = half ? HALF_HEART : HEARTS;
+        String hp = c.healthShowNumber
+                ? String.format("%.1f HP", health) : "";
 
-            ctx.drawTexture(
-                    RenderLayer::getGuiTextured,
-                    texture,
-                    x, y,
-                    0f, 0f,
-                    scale, scale,
-                    9, 9
-            );
+        int textWidth = Math.max(
+                mc.textRenderer.getWidth(name),
+                mc.textRenderer.getWidth(hp)
+        );
 
-            if (isAbsorption) {
-                ctx.fill(
-                        x, y,
-                        x + scale, y + scale,
-                        Draw.argb(0xFFD54A, 0.18f)
-                );
-            }
-        }
+        int contentWidth = Math.max(heartsWidth, textWidth);
+        int panelWidth = contentWidth + 16;
+        int panelHeight = scale + 28;
 
-        if (c.healthShowNumber) {
-            String value = String.format("%.1f", health);
+        int panelX = centerX - panelWidth / 2;
+        int panelY = y - 17;
+
+        // Background
+        ctx.fill(
+                panelX, panelY,
+                panelX + panelWidth, panelY + panelHeight,
+                0xD912121B
+        );
+
+        // Accent line
+        ctx.fill(
+                panelX, panelY,
+                panelX + panelWidth, panelY + 2,
+                0xFF7C5CFF
+        );
+
+        // Target name
+        if (!name.isEmpty()) {
             ctx.drawText(
                     mc.textRenderer,
-                    value,
-                    centerX - mc.textRenderer.getWidth(value) / 2,
-                    y + scale + 3,
+                    name,
+                    centerX - mc.textRenderer.getWidth(name) / 2,
+                    panelY + 5,
                     0xFFFFFFFF,
                     true
             );
         }
 
-        if (c.healthShowName) {
-            String name = target.getName().getString();
+        // Heart containers
+        int heartY = panelY + 17;
+        int heartX = centerX - heartsWidth / 2;
+
+        for (int i = 0; i < count; i++) {
+            int drawX = heartX + i * step;
+
+            ctx.drawTexture(
+                    RenderLayer::getGuiTextured,
+                    CONTAINER,
+                    drawX, heartY,
+                    0f, 0f,
+                    scale, scale,
+                    9, 9
+            );
+
+            boolean absorptionHeart = i >= normalCount;
+            int index = absorptionHeart ? i - normalCount : i;
+
+            float value = absorptionHeart
+                    ? absorption - index * 2f
+                    : health - index * 2f;
+
+            boolean half = value > 0 && value < 2f;
+
+            Identifier texture;
+
+            if (absorptionHeart) {
+                texture = half ? ABSORB_HALF : ABSORB_FULL;
+            } else {
+                texture = half ? HALF : FULL;
+            }
+
+            if (value > 0) {
+                ctx.drawTexture(
+                        RenderLayer::getGuiTextured,
+                        texture,
+                        drawX, heartY,
+                        0f, 0f,
+                        scale, scale,
+                        9, 9
+                );
+            }
+        }
+
+        // Health value
+        if (!hp.isEmpty()) {
             ctx.drawText(
                     mc.textRenderer,
-                    name,
-                    centerX - mc.textRenderer.getWidth(name) / 2,
-                    y - 11,
-                    0xFFFFFFFF,
+                    hp,
+                    centerX - mc.textRenderer.getWidth(hp) / 2,
+                    heartY + scale + 4,
+                    0xFFE6E6EE,
                     true
             );
         }
