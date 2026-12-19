@@ -3,6 +3,7 @@ package dev.visualhud;
 
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.render.RenderLayer;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.Identifier;
@@ -37,11 +38,9 @@ public final class HealthHud {
                 : 0;
 
         int count = Math.min(20, total + golden);
-
         if (count <= 0) return;
 
-        int width = mc.getWindow().getScaledWidth();
-        int centerX = width / 2;
+        int centerX = mc.getWindow().getScaledWidth() / 2;
 
         int scale = Math.max(1, Math.round(9 * c.healthScale));
         int gap = Math.max(1, Math.round(2 * c.healthScale));
@@ -59,29 +58,23 @@ public final class HealthHud {
                     : health - heartIndex * 2f;
 
             boolean half = value > 0 && value < 2f;
-
             int x = startX + i * (scale + gap);
 
             Identifier texture = half ? HALF_HEART : HEARTS;
 
             ctx.drawTexture(
+                    RenderLayer::getGuiTextured,
                     texture,
-                    x,
-                    y,
-                    0,
-                    0,
-                    scale,
-                    scale,
-                    9,
-                    9
+                    x, y,
+                    0f, 0f,
+                    scale, scale,
+                    9, 9
             );
 
             if (isAbsorption) {
                 ctx.fill(
-                        x,
-                        y,
-                        x + scale,
-                        y + scale,
+                        x, y,
+                        x + scale, y + scale,
                         Draw.argb(0xFFD54A, 0.18f)
                 );
             }
