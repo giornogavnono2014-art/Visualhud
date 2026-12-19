@@ -30,13 +30,11 @@ public final class InventoryHud {
         int padding = Math.max(3, Math.round(5 * scale));
 
         boolean armor = c.invArmor;
-        int rows = 3;
-        int columns = 9;
 
-        int gridWidth = columns * slot + (columns - 1) * gap;
-        int gridHeight = rows * slot + (rows - 1) * gap;
+        int gridWidth = 9 * slot + 8 * gap;
+        int gridHeight = 3 * slot + 2 * gap;
 
-        int armorWidth = armor ? slot + gap + slot : 0;
+        int armorWidth = armor ? slot * 2 + gap : 0;
         int panelWidth = padding * 2 + gridWidth + armorWidth;
         int panelHeight = padding * 2 + gridHeight + 13;
 
@@ -51,14 +49,12 @@ public final class InventoryHud {
             y = c.invOffsetY;
         } else {
             x = switch (c.invAnchor) {
-                case 1 -> screenWidth - panelWidth - c.invMargin;
+                case 1, 3 -> screenWidth - panelWidth - c.invMargin;
                 case 2 -> c.invMargin;
-                case 3 -> screenWidth - panelWidth - c.invMargin;
                 default -> (screenWidth - panelWidth) / 2;
             };
 
             y = switch (c.invAnchor) {
-                case 0, 1 -> screenHeight - panelHeight - c.invMargin;
                 case 2, 3 -> c.invMargin;
                 default -> screenHeight - panelHeight - c.invMargin;
             };
@@ -67,32 +63,14 @@ public final class InventoryHud {
         x = MathHelper.clamp(x, 0, Math.max(0, screenWidth - panelWidth));
         y = MathHelper.clamp(y, 0, Math.max(0, screenHeight - panelHeight));
 
-        Draw.round(
-                ctx,
-                x,
-                y,
-                x + panelWidth,
-                y + panelHeight,
-                Draw.argb(0x121218, c.invBgAlpha)
-        );
+        Draw.round(ctx, x, y, x + panelWidth, y + panelHeight,
+                Draw.argb(0x121218, c.invBgAlpha));
 
-        Draw.border(
-                ctx,
-                x,
-                y,
-                x + panelWidth,
-                y + panelHeight,
-                Draw.argb(Draw.accent(), 0.75f)
-        );
+        Draw.border(ctx, x, y, x + panelWidth, y + panelHeight,
+                Draw.argb(Draw.accent(), 0.75f));
 
-        ctx.drawText(
-                mc.textRenderer,
-                "INVENTORY",
-                x + padding,
-                y + padding,
-                Draw.text(),
-                false
-        );
+        ctx.drawText(mc.textRenderer, "INVENTORY",
+                x + padding, y + padding, Draw.text(), false);
 
         int gridX = x + padding;
         int gridY = y + padding + 13;
@@ -104,7 +82,8 @@ public final class InventoryHud {
             int sx = gridX + column * (slot + gap);
             int sy = gridY + row * (slot + gap);
 
-            drawSlot(ctx, mc, player.getInventory().getStack(i), sx, sy, slot, c.invSlotBg);
+            drawSlot(ctx, mc, player.getInventory().getStack(i),
+                    sx, sy, slot, c.invSlotBg);
         }
 
         if (armor) {
@@ -112,26 +91,15 @@ public final class InventoryHud {
 
             for (int i = 0; i < ARMOR.length; i++) {
                 int sy = gridY + i * (slot + gap);
-                drawSlot(
-                        ctx,
-                        mc,
-                        player.getEquippedStack(ARMOR[i]),
-                        armorX,
-                        sy,
-                        slot,
-                        c.invSlotBg
-                );
+
+                drawSlot(ctx, mc, player.getEquippedStack(ARMOR[i]),
+                        armorX, sy, slot, c.invSlotBg);
             }
 
-            drawSlot(
-                    ctx,
-                    mc,
-                    player.getOffHandStack(),
+            drawSlot(ctx, mc, player.getOffHandStack(),
                     gridX + gridWidth + gap,
                     gridY + 2 * (slot + gap),
-                    slot,
-                    c.invSlotBg
-            );
+                    slot, c.invSlotBg);
         }
     }
 
@@ -145,19 +113,15 @@ public final class InventoryHud {
             boolean background
     ) {
         if (background) {
-            Draw.round(
-                    ctx,
-                    x,
-                    y,
-                    x + size,
-                    y + size,
-                    0x8030303A
-            );
+            Draw.round(ctx, x, y, x + size, y + size, 0x8030303A);
         }
 
         if (stack.isEmpty()) return;
 
-        ctx.drawItem(stack, x + (size - 16) / 2, y + (size - 16) / 2);
-        ctx.drawItemInSlot(mc.textRenderer, stack, x + (size - 16) / 2, y + (size - 16) / 2);
+        int itemX = x + (size - 16) / 2;
+        int itemY = y + (size - 16) / 2;
+
+        ctx.drawItem(stack, itemX, itemY);
+        ctx.drawStackOverlay(mc.textRenderer, stack, itemX, itemY);
     }
 }
