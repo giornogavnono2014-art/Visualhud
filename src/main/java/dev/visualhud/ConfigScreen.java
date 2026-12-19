@@ -621,22 +621,20 @@ public class ConfigScreen extends Screen {
 
     private static final class ColorPick extends Row {
         private static final int[] PRESETS = {
-                0xFF1744,
-                0xFF9100,
-                0xFFEA00,
-                0x00E676,
-                0x00E5FF,
-                0x2979FF,
-                0xD500F9,
-                0xFFFFFF
+                0xFFFF1744,
+                0xFFFF9100,
+                0xFFFFEA00,
+                0xFF00E676,
+                0xFF00E5FF,
+                0xFF2979FF,
+                0xFFD500F9,
+                0xFFFFFFFF
         };
 
         private final IntSupplier get;
         private final IntConsumer set;
 
-        private boolean dragHue;
-
         ColorPick(int x, int y, int w, String label,
                   IntSupplier get, IntConsumer set) {
             super(x, y, w, 26, label);
-    
+            this.get =
