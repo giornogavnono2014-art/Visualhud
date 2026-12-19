@@ -1,3 +1,4 @@
+
 package dev.visualhud;
 
 import net.minecraft.client.MinecraftClient;
@@ -13,14 +14,8 @@ import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.RaycastContext;
 
-/**
- * Finds the entity under the crosshair once per tick (not per frame, so it is cheap).
- * Targets behind blocks are ignored: nothing is shown through walls.
- */
 public final class TargetTracker {
-    /** Entity directly under the crosshair right now (used by hitbox + target highlight). */
     public static LivingEntity target;
-    /** Same, but kept ~0.4s after the aim leaves (so the health bar does not flicker). */
     public static LivingEntity hudTarget;
 
     public static int hitId = -1;
@@ -32,41 +27,89 @@ public final class TargetTracker {
 
     public static void tick(MinecraftClient mc) {
         target = null;
+
         ClientWorld world = mc.world;
-        Entity cam = mc.getCameraEntity();
-        if (world == null || mc.player == null || cam == null) {
-            hudTarget = null;
-            return;
-        }
-        Config c = Config.I;
-        if (!(c.healthEnabled || c.hitboxEnabled || c.espEnabled)) {
+        Entity camera = mc.getCameraEntity();
+
+        if (world == null || mc.player == null || camera == null) {
             hudTarget = null;
             return;
         }
 
-        double range = c.targetRange;
-        Vec3d eye = cam.getCameraPosVec(1.0f);
-        Vec3d look = cam.getRotationVec(1.0f);
+        Config c = Config.I;
+
+        boolean needsTarget =
+                c.healthEnabled ||
+                c.targetHudEnabled ||
+                c.hitboxEnabled ||
+                c.espEnabled;
+
+        if (!needsTarget) {
+            hudTarget = null;
+            return;
+        }
+
+        double range = Math.max(1.0, Math.min(6.0, c.targetRange));
+
+        Vec3d eye = camera.getCameraPosVec(1.0f);
+        Vec3d look = camera.getRotationVec(1.0f);
         Vec3d end = eye.add(look.multiply(range));
-        Box box = cam.getBoundingBox().stretch(look.multiply(range)).expand(1.0);
-        EntityHitResult hit = ProjectileUtil.raycast(cam, eye, end, box,
-                e -> !e.isSpectator() && e.canHit(), range * range);
+
+        Box searchBox = camera.getBoundingBox()
+                .stretch(look.multiply(range))
+                .expand(1.0);
+
+        EntityHitResult entityHit = ProjectileUtil.raycast(
+                camera,
+                eye,
+                end,
+                searchBox,
+                entity -> entity != camera
+                        && !entity.isSpectator()
+                        && entity.canHit(),
+                range * range
+        );
 
         LivingEntity found = null;
-        if (hit != null && hit.getEntity() instanceof LivingEntity le && le.isAlive()
-                && !(le instanceof ArmorStandEntity) && !le.isInvisibleTo(mc.player)) {
-            BlockHitResult block = world.raycast(new RaycastContext(eye, hit.getPos(),
-                    RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, cam));
-            if (block.getType() == HitResult.Type.MISS) found = le;
+
+        if (entityHit != null
+                && entityHit.getEntity() instanceof LivingEntity living
+                && living.isAlive()
+                && !(living instanceof ArmorStandEntity)
+                && !living.isInvisibleTo(mc.player)) {
+
+            BlockHitResult blockHit = world.raycast(
+                    new RaycastContext(
+                            eye,
+                            entityHit.getPos(),
+                            RaycastContext.ShapeType.COLLIDER,
+                            RaycastContext.FluidHandling.NONE,
+                            camera
+                    )
+            );
+
+            if (blockHit.getType() == HitResult.Type.MISS) {
+                found = living;
+            }
         }
 
         long now = System.currentTimeMillis();
+
         if (found != null) {
             target = found;
             hudTarget = found;
             hudSeenMs = now;
-        } else if (hudTarget != null && (now - hudSeenMs > 400 || !hudTarget.isAlive())) {
-            hudTarget = null;
+            return;
+        }
+
+        if (hudTarget != null) {
+            boolean expired = now - hudSeenMs > 400;
+            boolean invalid = !hudTarget.isAlive()
+                    || hudTarget.getWorld() != world;
+
+            if (expired || invalid) {
+                hudTarget = null;
+            }
         }
     }
 }
