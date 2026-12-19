@@ -9,6 +9,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.math.MathHelper;
 
 public final class InventoryHud {
+
     private static final EquipmentSlot[] ARMOR = {
             EquipmentSlot.HEAD,
             EquipmentSlot.CHEST,
@@ -25,18 +26,22 @@ public final class InventoryHud {
         if (!c.invEnabled || player == null) return;
 
         float scale = c.invScale;
-        int slot = Math.max(12, Math.round(18 * scale));
-        int gap = Math.max(1, Math.round(2 * scale));
-        int padding = Math.max(3, Math.round(5 * scale));
 
-        boolean armor = c.invArmor;
+        int slot = Math.max(16, Math.round(18 * scale));
+        int gap = Math.max(2, Math.round(3 * scale));
+        int padding = Math.max(5, Math.round(7 * scale));
+
+        int headerHeight = Math.max(20, Math.round(23 * scale));
 
         int gridWidth = 9 * slot + 8 * gap;
         int gridHeight = 3 * slot + 2 * gap;
 
-        int armorWidth = armor ? slot * 2 + gap : 0;
-        int panelWidth = padding * 2 + gridWidth + armorWidth;
-        int panelHeight = padding * 2 + gridHeight + 13;
+        int equipmentWidth = 2 * slot + gap;
+
+        int contentWidth = gridWidth + gap + equipmentWidth;
+
+        int panelWidth = contentWidth + padding * 2;
+        int panelHeight = headerHeight + gridHeight + padding * 2;
 
         int screenWidth = mc.getWindow().getScaledWidth();
         int screenHeight = mc.getWindow().getScaledHeight();
@@ -60,21 +65,76 @@ public final class InventoryHud {
             };
         }
 
-        x = MathHelper.clamp(x, 0, Math.max(0, screenWidth - panelWidth));
-        y = MathHelper.clamp(y, 0, Math.max(0, screenHeight - panelHeight));
+        x = MathHelper.clamp(
+                x, 0, Math.max(0, screenWidth - panelWidth)
+        );
 
-        Draw.round(ctx, x, y, x + panelWidth, y + panelHeight,
-                Draw.argb(0x121218, c.invBgAlpha));
+        y = MathHelper.clamp(
+                y, 0, Math.max(0, screenHeight - panelHeight)
+        );
 
-        Draw.border(ctx, x, y, x + panelWidth, y + panelHeight,
-                Draw.argb(Draw.accent(), 0.75f));
+        int accent = Draw.accent();
 
-        ctx.drawText(mc.textRenderer, "INVENTORY",
-                x + padding, y + padding, Draw.text(), false);
+        // Main panel
+        Draw.round(
+                ctx,
+                x, y,
+                x + panelWidth, y + panelHeight,
+                Draw.argb(c.panelColor, c.invBgAlpha)
+        );
+
+        // Panel border
+        Draw.border(
+                ctx,
+                x, y,
+                x + panelWidth, y + panelHeight,
+                Draw.argb(accent, 0.8f)
+        );
+
+        // Header accent
+        ctx.fill(
+                x + padding,
+                y + headerHeight - 2,
+                x + panelWidth - padding,
+                y + headerHeight - 1,
+                Draw.argb(accent, 0.75f)
+        );
+
+        // Header title
+        ctx.drawText(
+                mc.textRenderer,
+                "INVENTORY",
+                x + padding,
+                y + 7,
+                Draw.text(),
+                false
+        );
+
+        // Item count
+        int occupied = 0;
+
+        for (int i = 0; i < 27; i++) {
+            if (!player.getInventory().getStack(i).isEmpty()) {
+                occupied++;
+            }
+        }
+
+        String countText = occupied + "/27";
+
+        ctx.drawText(
+                mc.textRenderer,
+                countText,
+                x + panelWidth - padding
+                        - mc.textRenderer.getWidth(countText),
+                y + 7,
+                Draw.accent(),
+                false
+        );
 
         int gridX = x + padding;
-        int gridY = y + padding + 13;
+        int gridY = y + headerHeight;
 
+        // Main inventory: 9 x 3
         for (int i = 0; i < 27; i++) {
             int row = i / 9;
             int column = i % 9;
@@ -82,24 +142,69 @@ public final class InventoryHud {
             int sx = gridX + column * (slot + gap);
             int sy = gridY + row * (slot + gap);
 
-            drawSlot(ctx, mc, player.getInventory().getStack(i),
-                    sx, sy, slot, c.invSlotBg);
+            drawSlot(
+                    ctx, mc,
+                    player.getInventory().getStack(i),
+                    sx, sy, slot,
+                    c.invSlotBg,
+                    c.invCounts
+            );
         }
 
-        if (armor) {
-            int armorX = gridX + gridWidth + gap + slot;
+        if (c.invArmor) {
+            int equipmentX = gridX + gridWidth + gap;
 
+            // Equipment label
+            String label = "GEAR";
+
+            ctx.drawText(
+                    mc.textRenderer,
+                    label,
+                    equipmentX,
+                    gridY - 10,
+                    Draw.accent(),
+                    false
+            );
+
+            // Armor: 2 x 2
             for (int i = 0; i < ARMOR.length; i++) {
-                int sy = gridY + i * (slot + gap);
+                int column = i % 2;
+                int row = i / 2;
 
-                drawSlot(ctx, mc, player.getEquippedStack(ARMOR[i]),
-                        armorX, sy, slot, c.invSlotBg);
+                int sx = equipmentX + column * (slot + gap);
+                int sy = gridY + row * (slot + gap);
+
+                drawSlot(
+                        ctx, mc,
+                        player.getEquippedStack(ARMOR[i]),
+                        sx, sy, slot,
+                        c.invSlotBg,
+                        c.invCounts
+                );
             }
 
-            drawSlot(ctx, mc, player.getOffHandStack(),
-                    gridX + gridWidth + gap,
-                    gridY + 2 * (slot + gap),
-                    slot, c.invSlotBg);
+            // Offhand
+            int offhandY = gridY + 2 * (slot + gap);
+
+            drawSlot(
+                    ctx, mc,
+                    player.getOffHandStack(),
+                    equipmentX, offhandY,
+                    slot,
+                    c.invSlotBg,
+                    c.invCounts
+            );
+
+            String offhandLabel = "OFF";
+
+            ctx.drawText(
+                    mc.textRenderer,
+                    offhandLabel,
+                    equipmentX + slot + gap + 2,
+                    offhandY + slot / 2 - 3,
+                    0xFFAAAAAA,
+                    false
+            );
         }
     }
 
@@ -110,18 +215,42 @@ public final class InventoryHud {
             int x,
             int y,
             int size,
-            boolean background
+            boolean background,
+            boolean counts
     ) {
+        // Slot background
         if (background) {
-            Draw.round(ctx, x, y, x + size, y + size, 0x8030303A);
+            Draw.round(
+                    ctx,
+                    x, y,
+                    x + size, y + size,
+                    0xA020202B
+            );
+
+            Draw.border(
+                    ctx,
+                    x, y,
+                    x + size, y + size,
+                    0x554C4C5C
+            );
         }
 
+        // Empty slot
         if (stack.isEmpty()) return;
 
+        // Center item
         int itemX = x + (size - 16) / 2;
         int itemY = y + (size - 16) / 2;
 
         ctx.drawItem(stack, itemX, itemY);
-        ctx.drawStackOverlay(mc.textRenderer, stack, itemX, itemY);
+
+        if (counts) {
+            ctx.drawStackOverlay(
+                    mc.textRenderer,
+                    stack,
+                    itemX,
+                    itemY
+            );
+        }
     }
 }
