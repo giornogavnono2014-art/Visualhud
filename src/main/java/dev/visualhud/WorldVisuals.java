@@ -20,9 +20,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class WorldVisuals {
+
     private record Hb(Box box, int rgb) {}
 
-    private static final List<Hb> BOXES = new ArrayList<>(16);
+    private static final List<Hb> BOXES = new ArrayList<>(32);
 
     private WorldVisuals() {}
 
@@ -31,89 +32,111 @@ public final class WorldVisuals {
         Config c = Config.I;
 
         ClientWorld world = wc.world();
-        MatrixStack ms = wc.matrixStack();
-        VertexConsumerProvider vcp = wc.consumers();
+        MatrixStack matrices = wc.matrixStack();
+        VertexConsumerProvider consumers = wc.consumers();
 
-        if (world == null || ms == null || vcp == null || mc.player == null) {
+        if (world == null || matrices == null
+                || consumers == null || mc.player == null) {
             return;
         }
 
-        LivingEntity esp = c.espEnabled ? TargetTracker.target : null;
+        LivingEntity target = c.espEnabled
+                ? TargetTracker.target : null;
 
-        if (!c.hitboxEnabled && esp == null) {
-            return;
-        }
+        if (!c.hitboxEnabled && target == null) return;
 
-        Vec3d cam = wc.camera().getPos();
-        float td = wc.tickCounter().getTickDelta(false);
+        Vec3d camera = wc.camera().getPos();
+        float tickDelta = wc.tickCounter().getTickDelta(false);
         long now = System.currentTimeMillis();
 
         BOXES.clear();
 
         if (c.hitboxEnabled) {
-            collect(mc, world, c, cam, td, now, BOXES);
-        }
-
-        if (BOXES.isEmpty() && esp == null) {
-            return;
-        }
-
-        MatrixStack.Entry entry = ms.peek();
-
-        if (c.hitboxFill && !BOXES.isEmpty()) {
-            RenderLayer fillLayer = RenderLayer.getDebugQuads();
-            VertexConsumer fill = vcp.getBuffer(fillLayer);
-
-            for (Hb b : BOXES) {
-                fillBox(
-                        fill,
-                        entry,
-                        b.box(),
-                        Draw.argb(b.rgb(), c.hitboxFillAlpha)
-                );
-            }
-
-            flush(vcp, fillLayer);
-        }
-
-        RenderLayer lineLayer = RenderLayer.getLines();
-        VertexConsumer lines = vcp.getBuffer(lineLayer);
-
-        for (Hb b : BOXES) {
-            wireBox(
-                    lines,
-                    entry,
-                    b.box(),
-                    Draw.argb(b.rgb(), c.hitboxAlpha)
+            collectHitboxes(
+                    mc, world, c, camera,
+                    tickDelta, now, BOXES
             );
         }
 
-        if (esp != null) {
-            drawEsp(lines, entry, esp, c, cam, td, now);
+        if (BOXES.isEmpty() && target == null) return;
+
+        MatrixStack.Entry entry = matrices.peek();
+
+        // HITBOX FILL
+        if (c.hitboxEnabled && c.hitboxFill && !BOXES.isEmpty()) {
+            RenderLayer layer = RenderLayer.getDebugQuads();
+            VertexConsumer quads = consumers.getBuffer(layer);
+
+            for (Hb hb : BOXES) {
+                fillBox(
+                        quads,
+                        entry,
+                        hb.box(),
+                        Draw.argb(hb.rgb(), c.hitboxFillAlpha)
+                );
+            }
+
+            flush(consumers, layer);
         }
 
-        flush(vcp, lineLayer);
+        // HITBOX OUTLINES
+        if (c.hitboxEnabled && !BOXES.isEmpty()) {
+            RenderLayer layer = RenderLayer.getLines();
+            VertexConsumer lines = consumers.getBuffer(layer);
+
+            for (Hb hb : BOXES) {
+                wireBox(
+                        lines,
+                        entry,
+                        hb.box(),
+                        Draw.argb(hb.rgb(), c.hitboxAlpha)
+                );
+            }
+
+            flush(consumers, layer);
+        }
+
+        // TARGET ESP
+        if (target != null && target.isAlive()) {
+            RenderLayer layer = RenderLayer.getLines();
+            VertexConsumer lines = consumers.getBuffer(layer);
+
+            drawEsp(
+                    lines,
+                    entry,
+                    target,
+                    c,
+                    camera,
+                    tickDelta,
+                    now
+            );
+
+            flush(consumers, layer);
+        }
     }
 
-    private static void flush(VertexConsumerProvider vcp, RenderLayer layer) {
-        if (vcp instanceof VertexConsumerProvider.Immediate immediate) {
+    private static void flush(
+            VertexConsumerProvider consumers,
+            RenderLayer layer
+    ) {
+        if (consumers instanceof VertexConsumerProvider.Immediate immediate) {
             immediate.draw(layer);
         }
     }
 
-    private static void collect(
+    private static void collectHitboxes(
             MinecraftClient mc,
             ClientWorld world,
             Config c,
-            Vec3d cam,
-            float td,
+            Vec3d camera,
+            float tickDelta,
             long now,
-            List<Hb> out
+            List<Hb> output
     ) {
-        Entity camera = mc.getCameraEntity();
+        Entity cameraEntity = mc.getCameraEntity();
         LivingEntity target = TargetTracker.target;
 
-        LivingEntity flash = null;
+        LivingEntity flashed = null;
         float flashProgress = 1f;
 
         if (c.hitboxHitFlash && TargetTracker.hitId != -1) {
@@ -123,25 +146,32 @@ public final class WorldVisuals {
                 Entity entity = world.getEntityById(TargetTracker.hitId);
 
                 if (entity instanceof LivingEntity living && living.isAlive()) {
-                    flash = living;
+                    flashed = living;
                     flashProgress = age / (float) Math.max(1, c.hitboxFlashMs);
                 }
             }
         }
 
+        // Target only
         if (c.hitboxMode == 0) {
-            if (target != null) {
-                out.add(make(
+            if (target != null && target.isAlive()) {
+                output.add(make(
                         target,
-                        td,
+                        tickDelta,
                         c,
-                        cam,
-                        target == flash ? flashProgress : 1f
+                        camera,
+                        target == flashed ? flashProgress : 1f
                 ));
             }
 
-            if (flash != null && flash != target) {
-                out.add(make(flash, td, c, cam, flashProgress));
+            if (flashed != null && flashed != target) {
+                output.add(make(
+                        flashed,
+                        tickDelta,
+                        c,
+                        camera,
+                        flashProgress
+                ));
             }
 
             return;
@@ -151,50 +181,52 @@ public final class WorldVisuals {
 
         for (Entity entity : world.getEntities()) {
             if (!(entity instanceof LivingEntity living)) continue;
-            if (entity == camera) continue;
+            if (entity == cameraEntity) continue;
             if (living instanceof ArmorStandEntity) continue;
+            if (!living.isAlive()) continue;
+            if (living.isInvisibleTo(mc.player)) continue;
 
             if (c.hitboxMode == 1 && !(living instanceof PlayerEntity)) {
                 continue;
             }
 
-            if (!living.isAlive() || living.isInvisibleTo(mc.player)) {
+            if (living.squaredDistanceTo(camera) > rangeSquared) {
                 continue;
             }
 
-            if (living.squaredDistanceTo(cam) > rangeSquared) {
-                continue;
-            }
-
-            out.add(make(
+            output.add(make(
                     living,
-                    td,
+                    tickDelta,
                     c,
-                    cam,
-                    living == flash ? flashProgress : 1f
+                    camera,
+                    living == flashed ? flashProgress : 1f
             ));
         }
     }
 
     private static Hb make(
             LivingEntity entity,
-            float td,
+            float tickDelta,
             Config c,
-            Vec3d cam,
+            Vec3d camera,
             float flashProgress
     ) {
-        Vec3d pos = entity.getLerpedPos(td);
+        Vec3d position = entity.getLerpedPos(tickDelta);
 
         Box box = entity.getBoundingBox()
                 .offset(
-                        pos.x - entity.getX() - cam.x,
-                        pos.y - entity.getY() - cam.y,
-                        pos.z - entity.getZ() - cam.z
+                        position.x - entity.getX() - camera.x,
+                        position.y - entity.getY() - camera.y,
+                        position.z - entity.getZ() - camera.z
                 )
                 .expand(c.hitboxExpand);
 
         int color = flashProgress < 1f
-                ? Draw.mix(c.hitboxHitColor, c.hitboxColor, flashProgress)
+                ? Draw.mix(
+                        c.hitboxHitColor,
+                        c.hitboxColor,
+                        flashProgress
+                )
                 : c.hitboxColor;
 
         return new Hb(box, color);
@@ -205,59 +237,58 @@ public final class WorldVisuals {
             MatrixStack.Entry entry,
             LivingEntity target,
             Config c,
-            Vec3d cam,
-            float td,
+            Vec3d camera,
+            float tickDelta,
             long now
     ) {
-        Vec3d pos = target.getLerpedPos(td);
+        Vec3d position = target.getLerpedPos(tickDelta);
 
-        double rx = pos.x - cam.x;
-        double ry = pos.y - cam.y;
-        double rz = pos.z - cam.z;
+        double x = position.x - camera.x;
+        double y = position.y - camera.y;
+        double z = position.z - camera.z;
 
         int color = c.espRainbow
-                ? Draw.hsv((now % 4000L) / 4000f, 0.65f, 1f)
+                ? Draw.hsv((now % 5000L) / 5000f, 0.7f, 1f)
                 : c.espColor;
 
+        float alpha = c.espAlpha;
+
+        // Animated ground ring
         if (c.espStyle == 0 || c.espStyle == 2) {
-            double time = now / 1000.0 * c.espSpeed * 2.2;
-            double height = target.getHeight();
-            double radius = (target.getWidth() * 0.5 + 0.2) * c.espSize;
+            double radius = (target.getWidth() * 0.5 + 0.18)
+                    * c.espSize;
 
-            for (int k = 0; k < 4; k++) {
-                double y = ry + height * (
-                        0.5 + 0.5 * Math.sin(time - k * 0.25)
-                );
+            double rotation = now / 1000.0 * c.espSpeed;
 
-                float alpha = c.espAlpha * (1f - k * 0.24f);
+            double pulse = 1.0
+                    + Math.sin(rotation * 1.5) * 0.06;
 
-                ring(
-                        lines,
-                        entry,
-                        rx,
-                        y,
-                        rz,
-                        radius,
-                        40,
-                        Draw.argb(color, alpha)
-                );
-            }
+            ring(
+                    lines,
+                    entry,
+                    x, y + 0.04, z,
+                    radius * pulse,
+                    rotation,
+                    48,
+                    Draw.argb(color, alpha)
+            );
         }
 
+        // Clean corner frame
         if (c.espStyle == 1 || c.espStyle == 2) {
             Box box = target.getBoundingBox()
                     .offset(
-                            rx - target.getX(),
-                            ry - target.getY(),
-                            rz - target.getZ()
+                            x - target.getX(),
+                            y - target.getY(),
+                            z - target.getZ()
                     )
-                    .expand(0.12 * c.espSize);
+                    .expand(0.06 * c.espSize);
 
             corners(
                     lines,
                     entry,
                     box,
-                    Draw.argb(color, c.espAlpha)
+                    Draw.argb(color, alpha)
             );
         }
     }
@@ -269,16 +300,16 @@ public final class WorldVisuals {
             double cy,
             double cz,
             double radius,
+            double rotation,
             int segments,
             int color
     ) {
         for (int i = 0; i < segments; i++) {
-            double a1 = i * (Math.PI * 2) / segments;
-            double a2 = (i + 1) * (Math.PI * 2) / segments;
+            double a1 = rotation + i * Math.PI * 2 / segments;
+            double a2 = rotation + (i + 1) * Math.PI * 2 / segments;
 
             line(
-                    lines,
-                    entry,
+                    lines, entry,
                     (float) (cx + Math.cos(a1) * radius),
                     (float) cy,
                     (float) (cz + Math.sin(a1) * radius),
@@ -304,60 +335,28 @@ public final class WorldVisuals {
         float y2 = (float) box.maxY;
         float z2 = (float) box.maxZ;
 
-        float lx = (x2 - x1) * 0.28f;
-        float ly = (y2 - y1) * 0.22f;
-        float lz = (z2 - z1) * 0.28f;
+        float lx = (x2 - x1) * 0.27f;
+        float ly = (y2 - y1) * 0.20f;
+        float lz = (z2 - z1) * 0.27f;
 
         for (int i = 0; i < 8; i++) {
-            boolean hx = (i & 1) != 0;
-            boolean hy = (i & 2) != 0;
-            boolean hz = (i & 4) != 0;
+            boolean right = (i & 1) != 0;
+            boolean top = (i & 2) != 0;
+            boolean back = (i & 4) != 0;
 
-            float cx = hx ? x2 : x1;
-            float cy = hy ? y2 : y1;
-            float cz = hz ? z2 : z1;
+            float x = right ? x2 : x1;
+            float y = top ? y2 : y1;
+            float z = back ? z2 : z1;
 
-            line(lines, entry, cx, cy, cz,
-                    hx ? cx - lx : cx + lx, cy, cz, color);
+            line(lines, entry, x, y, z,
+                    right ? x - lx : x + lx, y, z, color);
 
-            line(lines, entry, cx, cy, cz,
-                    cx, hy ? cy - ly : cy + ly, cz, color);
+            line(lines, entry, x, y, z,
+                    x, top ? y - ly : y + ly, z, color);
 
-            line(lines, entry, cx, cy, cz,
-                    cx, cy, hz ? cz - lz : cz + lz, color);
+            line(lines, entry, x, y, z,
+                    x, y, back ? z - lz : z + lz, color);
         }
-    }
-
-    private static void line(
-            VertexConsumer vc,
-            MatrixStack.Entry entry,
-            float x1,
-            float y1,
-            float z1,
-            float x2,
-            float y2,
-            float z2,
-            int color
-    ) {
-        float dx = x2 - x1;
-        float dy = y2 - y1;
-        float dz = z2 - z1;
-
-        float length = MathHelper.sqrt(dx * dx + dy * dy + dz * dz);
-
-        if (length < 1e-6f) return;
-
-        dx /= length;
-        dy /= length;
-        dz /= length;
-
-        vc.vertex(entry, x1, y1, z1)
-                .color(color)
-                .normal(entry, dx, dy, dz);
-
-        vc.vertex(entry, x2, y2, z2)
-                .color(color)
-                .normal(entry, dx, dy, dz);
     }
 
     private static void wireBox(
@@ -391,7 +390,7 @@ public final class WorldVisuals {
     }
 
     private static void fillBox(
-            VertexConsumer q,
+            VertexConsumer quads,
             MatrixStack.Entry entry,
             Box box,
             int color
@@ -404,27 +403,27 @@ public final class WorldVisuals {
         float y2 = (float) box.maxY;
         float z2 = (float) box.maxZ;
 
-        quad(q, entry, color,
+        quad(quads, entry, color,
                 x1, y1, z1, x2, y1, z1,
                 x2, y1, z2, x1, y1, z2);
 
-        quad(q, entry, color,
+        quad(quads, entry, color,
                 x1, y2, z1, x1, y2, z2,
                 x2, y2, z2, x2, y2, z1);
 
-        quad(q, entry, color,
+        quad(quads, entry, color,
                 x1, y1, z1, x1, y2, z1,
                 x2, y2, z1, x2, y1, z1);
 
-        quad(q, entry, color,
+        quad(quads, entry, color,
                 x1, y1, z2, x2, y1, z2,
                 x2, y2, z2, x1, y2, z2);
 
-        quad(q, entry, color,
+        quad(quads, entry, color,
                 x1, y1, z1, x1, y1, z2,
                 x1, y2, z2, x1, y2, z1);
 
-        quad(q, entry, color,
+        quad(quads, entry, color,
                 x2, y1, z1, x2, y2, z1,
                 x2, y2, z2, x2, y1, z2);
     }
@@ -442,5 +441,35 @@ public final class WorldVisuals {
         q.vertex(entry, bx, by, bz).color(color);
         q.vertex(entry, cx, cy, cz).color(color);
         q.vertex(entry, dx, dy, dz).color(color);
+    }
+
+    private static void line(
+            VertexConsumer vc,
+            MatrixStack.Entry entry,
+            float x1, float y1, float z1,
+            float x2, float y2, float z2,
+            int color
+    ) {
+        float dx = x2 - x1;
+        float dy = y2 - y1;
+        float dz = z2 - z1;
+
+        float length = MathHelper.sqrt(
+                dx * dx + dy * dy + dz * dz
+        );
+
+        if (length < 1.0e-6f) return;
+
+        dx /= length;
+        dy /= length;
+        dz /= length;
+
+        vc.vertex(entry, x1, y1, z1)
+                .color(color)
+                .normal(entry, dx, dy, dz);
+
+        vc.vertex(entry, x2, y2, z2)
+                .color(color)
+                .normal(entry, dx, dy, dz);
     }
 }
