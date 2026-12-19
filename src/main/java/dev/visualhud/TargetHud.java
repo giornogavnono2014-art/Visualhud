@@ -4,6 +4,7 @@ package dev.visualhud;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
+import net.minecraft.client.render.RenderLayer;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.Identifier;
@@ -30,9 +31,8 @@ public final class TargetHud {
                 && mc.player != null
                 && mc.world != null;
 
-        long now = System.nanoTime();
-
         float delta = 0.05f;
+
         if (enabled) {
             if (target != previousTarget) {
                 previousTarget = target;
@@ -75,17 +75,17 @@ public final class TargetHud {
 
         scale = MathHelper.clamp(scale, 0.5f, 2.5f);
 
-        int width = ctx.getScaledWindowWidth();
-        int height = ctx.getScaledWindowHeight();
+        int screenWidth = ctx.getScaledWindowWidth();
+        int screenHeight = ctx.getScaledWindowHeight();
 
         int panelWidth = Math.round(BASE_WIDTH * scale);
         int panelHeight = Math.round(BASE_HEIGHT * scale);
 
-        int x = width / 2 - panelWidth / 2 + c.targetHudOffsetX;
-        int y = height / 2 + c.targetHudOffsetY;
+        int x = screenWidth / 2 - panelWidth / 2 + c.targetHudOffsetX;
+        int y = screenHeight / 2 + c.targetHudOffsetY;
 
-        x = MathHelper.clamp(x, 0, Math.max(0, width - panelWidth));
-        y = MathHelper.clamp(y, 0, Math.max(0, height - panelHeight));
+        x = MathHelper.clamp(x, 0, Math.max(0, screenWidth - panelWidth));
+        y = MathHelper.clamp(y, 0, Math.max(0, screenHeight - panelHeight));
 
         LivingEntity displayTarget = enabled ? target : previousTarget;
 
@@ -208,7 +208,11 @@ public final class TargetHud {
                 info.append("  |  ");
             }
 
-            info.append(String.format("%.1f m", distance));
+            info.append(String.format(
+                    java.util.Locale.ROOT,
+                    "%.1f m",
+                    distance
+            ));
         }
 
         if (info.length() > 0) {
@@ -234,29 +238,27 @@ public final class TargetHud {
             Identifier skin = player.getSkinTextures().texture();
 
             ctx.drawTexture(
+                    RenderLayer::getGuiTextured,
                     skin,
                     x,
                     y,
+                    0f,
+                    0f,
                     size,
                     size,
-                    8f,
-                    8f,
-                    8,
-                    8,
                     64,
                     64
             );
 
             ctx.drawTexture(
+                    RenderLayer::getGuiTextured,
                     skin,
                     x,
                     y,
+                    0f,
+                    0f,
                     size,
                     size,
-                    40f,
-                    8f,
-                    8,
-                    8,
                     64,
                     64
             );
