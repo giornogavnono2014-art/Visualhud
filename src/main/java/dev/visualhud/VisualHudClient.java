@@ -1,17 +1,15 @@
 
 package dev.visualhud;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.util.InputUtil;
-
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
-
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.InputUtil;
 import net.minecraft.util.ActionResult;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
@@ -19,14 +17,13 @@ import org.slf4j.LoggerFactory;
 
 public class VisualHudClient implements ClientModInitializer {
     public static final Logger LOGGER =
-            LoggerFactory.getLogger("Visual HUD");
+            LoggerFactory.getLogger("shpakvisual");
 
     private static KeyBinding openMenu;
 
     @Override
     public void onInitializeClient() {
         Config.load();
-        Draw.updateTheme();
 
         openMenu = KeyBindingHelper.registerKeyBinding(
                 new KeyBinding(
@@ -55,8 +52,8 @@ public class VisualHudClient implements ClientModInitializer {
             }
 
             HealthHud.render(ctx, mc);
-            TargetHud.render(ctx, mc);
             InventoryHud.render(ctx, mc);
+            TargetHud.render(ctx, mc);
         });
 
         WorldRenderEvents.AFTER_ENTITIES.register(WorldVisuals::render);
