@@ -1,3 +1,4 @@
+
 package dev.visualhud;
 
 import net.minecraft.client.MinecraftClient;
@@ -10,11 +11,10 @@ import net.minecraft.text.Text;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /**
- * Hearts under the crosshair. Hearts are drawn from a tiny pixel pattern with plain
- * rectangles (no textures), so it is very cheap and the colours are fully configurable.
+ * SHPAKVISUAL Health HUD.
+ * Pixel hearts with configurable colors and smooth damage trail.
  */
 public final class HealthHud {
     private static final String[] SHAPE = {
@@ -25,179 +25,430 @@ public final class HealthHud {
             "..XXX..",
             "...X..."
     };
-    private static final int W = 7, H = 6;
-    private static final int S = 2;                 // screen pixels per pattern cell
-    private static final int PITCH = (W + 1) * S;   // distance between hearts
+
+    private static final int W = 7;
+    private static final int H = 6;
+    private static final int S = 2;
+    private static final int PITCH = (W + 1) * S;
     private static final int ROW_PITCH = H * S + 4;
 
-    private static final List<int[]> FILL = new ArrayList<>();     // {row, x0, x1}
+    private static final List<int[]> FILL = new ArrayList<>();
     private static final List<int[]> OUTLINE = new ArrayList<>();
 
-    static {
-        boolean[][] g = new boolean[H][W];
-        for (int y = 0; y < H; y++)
-            for (int x = 0; x < W; x++)
-                g[y][x] = SHAPE[y].charAt(x) == 'X';
-        runs(g, 0, FILL);
+    private static final float SMOOTH_RATE = -0.22314355f;
 
-        boolean[][] d = new boolean[H + 2][W + 2];
-        for (int y = 0; y < H + 2; y++) {
-            for (int x = 0; x < W + 2; x++) {
-                boolean on = false;
-                for (int dy = -1; dy <= 1 && !on; dy++) {
-                    for (int dx = -1; dx <= 1 && !on; dx++) {
-                        int oy = y - 1 + dy, ox = x - 1 + dx;
-                        if (oy >= 0 && oy < H && ox >= 0 && ox < W && g[oy][ox]) on = true;
-                    }
-                }
-                d[y][x] = on;
-            }
-        }
-        runs(d, 1, OUTLINE);
-    }
-
-    private static void runs(boolean[][] g, int off, List<int[]> out) {
-        for (int y = 0; y < g.length; y++) {
-            int x = 0;
-            while (x < g[y].length) {
-                if (!g[y][x]) { x++; continue; }
-                int start = x;
-                while (x < g[y].length && g[y][x]) x++;
-                out.add(new int[]{y - off, start - off, x - off});
-            }
-        }
-    }
-
-    // ---- live state for the smooth "damage trail"
     private static LivingEntity shownEntity;
     private static float shown;
     private static long lastNs;
 
-    private HealthHud() {}
+    static {
+        boolean[][] shape = new boolean[H][W];
+
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                shape[y][x] = SHAPE[y].charAt(x) == 'X';
+            }
+        }
+
+        runs(shape, 0, FILL);
+
+        boolean[][] expanded = new boolean[H + 2][W + 2];
+
+        for (int y = 0; y < H + 2; y++) {
+            for (int x = 0; x < W + 2; x++) {
+                boolean found = false;
+
+                for (int dy = -1; dy <= 1 && !found; dy++) {
+                    for (int dx = -1; dx <= 1 && !found; dx++) {
+                        int oy = y - 1 + dy;
+                        int ox = x - 1 + dx;
+
+                        if (oy >= 0 && oy < H && ox >= 0 && ox < W
+                                && shape[oy][ox]) {
+                            found = true;
+                        }
+                    }
+                }
+
+                expanded[y][x] = found;
+            }
+        }
+
+        runs(expanded, 1, OUTLINE);
+    }
+
+    private HealthHud() {
+    }
+
+    private static void runs(boolean[][] shape, int offset, List<int[]> output) {
+        for (int y = 0; y < shape.length; y++) {
+            int x = 0;
+
+            while (x < shape[y].length) {
+                if (!shape[y][x]) {
+                    x++;
+                    continue;
+                }
+
+                int start = x;
+
+                while (x < shape[y].length && shape[y][x]) {
+                    x++;
+                }
+
+                output.add(new int[]{
+                        y - offset,
+                        start - offset,
+                        x - offset
+                });
+            }
+        }
+    }
 
     public static void render(DrawContext ctx, MinecraftClient mc) {
         Config c = Config.I;
-        if (!c.healthEnabled) return;
-        LivingEntity t = TargetTracker.hudTarget;
-        if (t == null || !t.isAlive()) {
-            shownEntity = null;
+
+        if (!c.healthEnabled || mc.player == null) {
+            resetTracking();
             return;
         }
-        if (c.healthPlayersOnly && !(t instanceof PlayerEntity)) return;
 
-        float hp = Math.max(0f, t.getHealth());
-        float max = Math.max(1f, t.getMaxHealth());
+        LivingEntity target = TargetTracker.hudTarget;
+
+        if (target == null || !target.isAlive()) {
+            resetTracking();
+            return;
+        }
+
+        if (c.healthPlayersOnly && !(target instanceof PlayerEntity)) {
+            resetTracking();
+            return;
+        }
+
+        float hp = safeNonNegative(target.getHealth());
+        float max = Math.max(1f, safeNonNegative(target.getMaxHealth()));
 
         long now = System.nanoTime();
-        float dt = shownEntity == null ? 0f : Math.min(5f, (now - lastNs) / 50_000_000f);
+
+        float dt = lastNs == 0L
+                ? 0f
+                : Math.max(0f, Math.min(5f,
+                (now - lastNs) / 50_000_000f));
+
         lastNs = now;
-        if (t != shownEntity) {
-            shownEntity = t;
+
+        if (target != shownEntity) {
+            shownEntity = target;
             shown = hp;
         } else if (hp >= shown || !c.healthSmooth) {
             shown = hp;
-        } else {
-            shown += (hp - shown) * (1f - (float) Math.pow(0.8, dt));
+        } else if (dt > 0f) {
+            float factor = 1f - (float) Math.exp(SMOOTH_RATE * dt);
+            shown += (hp - shown) * factor;
         }
 
-        int cx = ctx.getScaledWindowWidth() / 2;
-        int y = ctx.getScaledWindowHeight() / 2 + c.healthOffsetY;
-        Text name = c.healthShowName ? t.getDisplayName() : null;
-        draw(ctx, mc.textRenderer, cx, y, c.healthScale, name, hp, shown, max,
-                t.getAbsorptionAmount(), c.healthShowNumber);
+        int centerX = ctx.getScaledWindowWidth() / 2;
+        int centerY = ctx.getScaledWindowHeight() / 2;
+
+        int y = centerY + c.healthOffsetY;
+
+        Text name = c.healthShowName
+                ? target.getDisplayName()
+                : null;
+
+        draw(
+                ctx,
+                mc.textRenderer,
+                centerX,
+                y,
+                c.healthScale,
+                name,
+                hp,
+                shown,
+                max,
+                target.getAbsorptionAmount(),
+                c.healthShowNumber
+        );
     }
 
-    /** Draws a whole health block centred on cx. Also used by the menu preview. Returns height in px. */
-    public static int draw(DrawContext ctx, TextRenderer tr, int cx, int y, float scale, Text name,
-                           float hp, float trail, float max, float absorb, boolean number) {
+    private static void resetTracking() {
+        shownEntity = null;
+        shown = 0f;
+        lastNs = 0L;
+    }
+
+    private static float safeNonNegative(float value) {
+        if (!Float.isFinite(value)) {
+            return 0f;
+        }
+
+        return Math.max(0f, value);
+    }
+
+    /**
+     * Draws a centered health block.
+     * Returns the rendered height in screen pixels.
+     */
+    public static int draw(
+            DrawContext ctx,
+            TextRenderer tr,
+            int cx,
+            int y,
+            float scale,
+            Text name,
+            float hp,
+            float trail,
+            float max,
+            float absorb,
+            boolean number
+    ) {
         Config c = Config.I;
-        MatrixStack m = ctx.getMatrices();
-        m.push();
-        m.translate(cx, y, 0);
-        m.scale(scale, scale, 1f);
 
-        int cy = 0;
-        if (name != null) {
-            ctx.drawCenteredTextWithShadow(tr, name, 0, 0, 0xFFFFFFFF);
-            cy = 11;
+        if (!Float.isFinite(scale)) {
+            scale = 1f;
         }
 
-        int total;
-        float unit;
-        if (max <= 20.01f) {
-            total = Math.max(1, (int) Math.ceil(max / 2f));
-            unit = 2f;
-        } else {                       // big HP pools: always 10 hearts, each = max/10
-            total = 10;
-            unit = max / 10f;
-        }
-        cy += drawRows(ctx, total, unit, hp, trail, c.healthColor, c.healthTrailColor, cy);
+        scale = Math.max(0.1f, Math.min(4f, scale));
 
-        if (c.healthAbsorption && absorb > 0.01f) {
-            int at = Math.min(10, (int) Math.ceil(absorb / 2f));
-            cy += 2;
-            cy += drawRows(ctx, at, 2f, absorb, absorb, 0xFFD54F, 0xFFD54F, cy);
-        }
+        hp = safeNonNegative(hp);
+        trail = Math.max(hp, safeNonNegative(trail));
+        max = Math.max(1f, safeNonNegative(max));
+        absorb = safeNonNegative(absorb);
 
-        if (number) {
-            String s = fmt(hp) + " / " + fmt(max);
-            ctx.drawCenteredTextWithShadow(tr, s, 0, cy + 3, 0xFFE6E6EE);
-            cy += 13;
-        }
-        m.pop();
-        return Math.round(cy * scale);
-    }
+        MatrixStack matrices = ctx.getMatrices();
 
-    private static String fmt(float v) {
-        return String.format(Locale.ROOT, "%.1f", v);
-    }
+        matrices.push();
 
-    private static int drawRows(DrawContext ctx, int total, float unit, float value, float trail,
-                                int color, int trailColor, int top) {
-        int rows = (total + 9) / 10;
-        int real = 0xFF000000 | color;
-        int trl = 0xFF000000 | trailColor;
-        for (int row = 0; row < rows; row++) {
-            int n = Math.min(10, total - row * 10);
-            int left = -(n * PITCH) / 2;
-            int hy = top + row * ROW_PITCH + S;
+        try {
+            matrices.translate(cx, y, 0);
+            matrices.scale(scale, scale, 1f);
 
-            for (int i = 0; i < n; i++) {                       // outlines first
-                int hx = left + i * PITCH + S;
-                for (int[] r : OUTLINE)
-                    ctx.fill(hx + r[1] * S, hy + r[0] * S, hx + r[2] * S, hy + (r[0] + 1) * S, 0xD00A0A10);
+            int currentY = 0;
+
+            if (name != null) {
+                ctx.drawCenteredTextWithShadow(
+                        tr,
+                        name,
+                        0,
+                        currentY,
+                        0xFFFFFFFF
+                );
+
+                currentY += 11;
             }
-            for (int i = 0; i < n; i++) {
-                int idx = row * 10 + i;
-                int hx = left + i * PITCH + S;
-                float lvReal = level(value, unit, idx);
-                float lvTrail = level(trail, unit, idx);
 
-                fillShape(ctx, hx, hy, 0xFF2B2B35, 1f);                 // empty heart
-                if (lvTrail > lvReal) fillShape(ctx, hx, hy, trl, lvTrail);
-                if (lvReal > 0f) {
-                    fillShape(ctx, hx, hy, real, lvReal);
-                    ctx.fill(hx + S, hy + S, hx + 2 * S, hy + 2 * S, 0x66FFFFFF);   // shine
+            int total;
+            float unit;
+
+            if (max <= 20.01f) {
+                total = Math.max(1, (int) Math.ceil(max / 2f));
+                unit = 2f;
+            } else {
+                total = 10;
+                unit = max / 10f;
+            }
+
+            currentY += drawRows(
+                    ctx,
+                    total,
+                    unit,
+                    hp,
+                    trail,
+                    c.healthColor,
+                    c.healthTrailColor,
+                    currentY
+            );
+
+            if (c.healthAbsorption && absorb > 0.01f) {
+                int absorptionHearts = Math.min(
+                        10,
+                        (int) Math.ceil(absorb / 2f)
+                );
+
+                currentY += 2;
+
+                currentY += drawRows(
+                        ctx,
+                        absorptionHearts,
+                        2f,
+                        absorb,
+                        absorb,
+                        0xFFD54F,
+                        0xFFD54F,
+                        currentY
+                );
+            }
+
+            if (number) {
+                String value = formatHealth(hp)
+                        + " / "
+                        + formatHealth(max);
+
+                ctx.drawCenteredTextWithShadow(
+                        tr,
+                        value,
+                        0,
+                        currentY + 3,
+                        0xFFE6E6EE
+                );
+
+                currentY += 13;
+            }
+
+            return Math.round(currentY * scale);
+        } finally {
+            matrices.pop();
+        }
+    }
+
+    private static String formatHealth(float value) {
+        int tenths = Math.round(value * 10f);
+
+        return (tenths / 10)
+                + "."
+                + Math.abs(tenths % 10);
+    }
+
+    private static int drawRows(
+            DrawContext ctx,
+            int total,
+            float unit,
+            float value,
+            float trail,
+            int color,
+            int trailColor,
+            int top
+    ) {
+        if (total <= 0 || unit <= 0f) {
+            return 0;
+        }
+
+        int rows = (total + 9) / 10;
+
+        int realColor = 0xFF000000 | (color & 0xFFFFFF);
+        int trailColorArgb = 0xFF000000 | (trailColor & 0xFFFFFF);
+
+        for (int row = 0; row < rows; row++) {
+            int count = Math.min(10, total - row * 10);
+
+            int left = -(count * PITCH) / 2;
+            int heartY = top + row * ROW_PITCH + S;
+
+            // Draw outlines first.
+            for (int i = 0; i < count; i++) {
+                int heartX = left + i * PITCH + S;
+
+                for (int[] rect : OUTLINE) {
+                    ctx.fill(
+                            heartX + rect[1] * S,
+                            heartY + rect[0] * S,
+                            heartX + rect[2] * S,
+                            heartY + (rect[0] + 1) * S,
+                            0xD00A0A10
+                    );
+                }
+            }
+
+            // Draw empty, trail and real health.
+            for (int i = 0; i < count; i++) {
+                int index = row * 10 + i;
+                int heartX = left + i * PITCH + S;
+
+                float realLevel = level(value, unit, index);
+                float trailLevel = level(trail, unit, index);
+
+                fillShape(
+                        ctx,
+                        heartX,
+                        heartY,
+                        0xFF2B2B35,
+                        1f
+                );
+
+                if (trailLevel > realLevel) {
+                    fillShape(
+                            ctx,
+                            heartX,
+                            heartY,
+                            trailColorArgb,
+                            trailLevel
+                    );
+                }
+
+                if (realLevel > 0f) {
+                    fillShape(
+                            ctx,
+                            heartX,
+                            heartY,
+                            realColor,
+                            realLevel
+                    );
+
+                    ctx.fill(
+                            heartX + S,
+                            heartY + S,
+                            heartX + 2 * S,
+                            heartY + 2 * S,
+                            0x66FFFFFF
+                    );
                 }
             }
         }
+
         return (rows - 1) * ROW_PITCH + (H + 2) * S;
     }
 
-    private static float level(float v, float unit, int idx) {
-        float lv = (v - unit * idx) / unit;
-        if (lv <= 0f) return 0f;
-        if (lv >= 1f) return 1f;
-        return Math.max(0.5f, Math.round(lv * 2f) / 2f);
+    private static float level(float value, float unit, int index) {
+        float result = (value - unit * index) / unit;
+
+        if (result <= 0f) {
+            return 0f;
+        }
+
+        if (result >= 1f) {
+            return 1f;
+        }
+
+        return Math.max(
+                0.5f,
+                Math.round(result * 2f) / 2f
+        );
     }
 
-    private static void fillShape(DrawContext ctx, int hx, int hy, int argb, float fraction) {
-        int clip = hx + Math.round(W * S * fraction);
-        for (int[] r : FILL) {
-            int x0 = hx + r[1] * S;
-            if (x0 >= clip) continue;
-            int x1 = Math.min(hx + r[2] * S, clip);
-            ctx.fill(x0, hy + r[0] * S, x1, hy + (r[0] + 1) * S, argb);
+    private static void fillShape(
+            DrawContext ctx,
+            int heartX,
+            int heartY,
+            int color,
+            float fraction
+    ) {
+        if (fraction <= 0f) {
+            return;
+        }
+
+        fraction = Math.min(1f, fraction);
+
+        int clip = heartX + Math.round(W * S * fraction);
+
+        for (int[] rect : FILL) {
+            int x0 = heartX + rect[1] * S;
+
+            if (x0 >= clip) {
+                continue;
+            }
+
+            int x1 = Math.min(
+                    heartX + rect[2] * S,
+                    clip
+            );
+
+            ctx.fill(
+                    x0,
+                    heartY + rect[0] * S,
+                    x1,
+                    heartY + (rect[0] + 1) * S,
+                    color
+            );
         }
     }
 }
