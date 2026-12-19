@@ -15,13 +15,20 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.RaycastContext;
 
 public final class TargetTracker {
+    /** Entity currently under the crosshair. */
     public static LivingEntity target;
+
+    /** Last valid target, retained briefly to prevent HUD flickering. */
     public static LivingEntity hudTarget;
 
     public static int hitId = -1;
     public static long hitTimeMs;
 
-    private static long hudSeenMs;
+    private static long hudSeenNanos;
+
+    private static final long HUD_RETENTION_NANOS = 400_000_000L;
+    private static final double MIN_RANGE = 1.0;
+    private static final double MAX_RANGE = 64.0;
 
     private TargetTracker() {}
 
@@ -32,24 +39,28 @@ public final class TargetTracker {
         Entity camera = mc.getCameraEntity();
 
         if (world == null || mc.player == null || camera == null) {
-            hudTarget = null;
+            clear();
             return;
         }
 
         Config c = Config.I;
 
-        boolean needsTarget =
-                c.healthEnabled ||
-                c.targetHudEnabled ||
-                c.hitboxEnabled ||
-                c.espEnabled;
-
-        if (!needsTarget) {
-            hudTarget = null;
+        // Target HUD must be able to track targets independently.
+        if (!(c.healthEnabled
+                || c.hitboxEnabled
+                || c.espEnabled
+                || c.targetHudEnabled)) {
+            clear();
             return;
         }
 
-        double range = Math.max(1.0, Math.min(6.0, c.targetRange));
+        double range = c.targetRange;
+
+        if (!Double.isFinite(range)) {
+            range = 4.5;
+        }
+
+        range = Math.max(MIN_RANGE, Math.min(MAX_RANGE, range));
 
         Vec3d eye = camera.getCameraPosVec(1.0f);
         Vec3d look = camera.getRotationVec(1.0f);
@@ -59,7 +70,7 @@ public final class TargetTracker {
                 .stretch(look.multiply(range))
                 .expand(1.0);
 
-        EntityHitResult entityHit = ProjectileUtil.raycast(
+        EntityHitResult hit = ProjectileUtil.raycast(
                 camera,
                 eye,
                 end,
@@ -72,8 +83,8 @@ public final class TargetTracker {
 
         LivingEntity found = null;
 
-        if (entityHit != null
-                && entityHit.getEntity() instanceof LivingEntity living
+        if (hit != null
+                && hit.getEntity() instanceof LivingEntity living
                 && living.isAlive()
                 && !(living instanceof ArmorStandEntity)
                 && !living.isInvisibleTo(mc.player)) {
@@ -81,7 +92,7 @@ public final class TargetTracker {
             BlockHitResult blockHit = world.raycast(
                     new RaycastContext(
                             eye,
-                            entityHit.getPos(),
+                            hit.getPos(),
                             RaycastContext.ShapeType.COLLIDER,
                             RaycastContext.FluidHandling.NONE,
                             camera
@@ -93,23 +104,30 @@ public final class TargetTracker {
             }
         }
 
-        long now = System.currentTimeMillis();
+        long now = System.nanoTime();
 
         if (found != null) {
             target = found;
             hudTarget = found;
-            hudSeenMs = now;
+            hudSeenNanos = now;
             return;
         }
 
         if (hudTarget != null) {
-            boolean expired = now - hudSeenMs > 400;
+            boolean expired = now - hudSeenNanos > HUD_RETENTION_NANOS;
             boolean invalid = !hudTarget.isAlive()
                     || hudTarget.getWorld() != world;
 
             if (expired || invalid) {
                 hudTarget = null;
+                hudSeenNanos = 0L;
             }
         }
+    }
+
+    private static void clear() {
+        target = null;
+        hudTarget = null;
+        hudSeenNanos = 0L;
     }
 }
